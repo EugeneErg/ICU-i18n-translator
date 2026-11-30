@@ -21,6 +21,7 @@ use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Services\CatalogService;
 use EugeneErg\IcuI18nTranslator\Services\FileService;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
+use EugeneErg\IcuI18nTranslator\Services\LocaleNormalizer;
 use EugeneErg\IcuI18nTranslator\Services\MessageService;
 use EugeneErg\IcuI18nTranslator\Translation\ProviderChain;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
@@ -47,6 +48,8 @@ readonly class Translator
 
     private CatalogService $catalog;
 
+    private LocaleNormalizer $locales;
+
     /**
      * @param TranslatorInterface[] $translators providers, tried in order
      * @param FormatterInterface[] $formatters file formats by name
@@ -64,6 +67,7 @@ readonly class Translator
         array $formatters,
         LocaleVariator $localeVariator = new LocaleVariator(),
     ) {
+        $this->locales = new LocaleNormalizer();
         $icu = new IcuMessages($parser);
         $variantTranslator = new VariantTranslator(new ProviderChain($translators), $icu);
         $memory = new TranslationMemory($readTranslateRepository, $writeTranslateRepository, $writeGroupTranslateRepository, $variantTranslator);
@@ -106,7 +110,7 @@ readonly class Translator
      */
     public function translateText(string $text, string $toLocale, string|null $fromLocale = null, string|null $context = null): string
     {
-        return $this->messages->translateText($text, $toLocale, $fromLocale, $context);
+        return $this->messages->translateText($text, $this->locales->normalize($toLocale), $this->locales->normalizeNullable($fromLocale), $context);
     }
 
     /**
@@ -123,7 +127,13 @@ readonly class Translator
         string|null $fromLocale = null,
         string|null $context = null,
     ): string {
-        return $this->messages->translateMessage($pattern, $values, $toLocale, $fromLocale, $context);
+        return $this->messages->translateMessage(
+            $pattern,
+            $values,
+            $this->locales->normalize($toLocale),
+            $this->locales->normalizeNullable($fromLocale),
+            $context,
+        );
     }
 
     /**
@@ -142,7 +152,7 @@ readonly class Translator
         string|null $context = null,
         bool $asTranslation = false,
     ): ImportResult {
-        return $this->files->addFile($format, $name, $content, $locale, $context, $asTranslation);
+        return $this->files->addFile($format, $name, $content, $this->locales->normalize($locale), $context, $asTranslation);
     }
 
     /**
@@ -150,7 +160,7 @@ readonly class Translator
      */
     public function getFile(string $format, string $name, string $locale): string
     {
-        return $this->files->getFile($format, $name, $locale);
+        return $this->files->getFile($format, $name, $this->locales->normalize($locale));
     }
 
     /**
@@ -170,7 +180,7 @@ readonly class Translator
      */
     public function getTranslates(GroupId $groupId, string $locale): array
     {
-        return $this->catalog->getTranslates($groupId, $locale);
+        return $this->catalog->getTranslates($groupId, $this->locales->normalize($locale));
     }
 
     /**
@@ -178,12 +188,15 @@ readonly class Translator
      */
     public function setTranslate(GroupId $groupId, string $key, string $locale, string $pattern): Translate
     {
-        return $this->catalog->setTranslate($groupId, $key, $locale, $pattern);
+        return $this->catalog->setTranslate($groupId, $key, $this->locales->normalize($locale), $pattern);
     }
 
+    /**
+     * @throws TranslatorExceptionInterface
+     */
     public function deleteTranslateFromGroup(GroupId $groupId, string $key, string $locale): void
     {
-        $this->catalog->deleteTranslateFromGroup($groupId, $key, $locale);
+        $this->catalog->deleteTranslateFromGroup($groupId, $key, $this->locales->normalize($locale));
     }
 
     public function deleteTranslate(TranslateId $translateId): void
