@@ -33,9 +33,36 @@ final readonly class VariantTranslator
      */
     public function translate(Types $variant, string $fromLocale, string $toLocale, string|null $context): Types
     {
-        [$pattern, $arguments] = $this->split($variant);
+        return $this->translateMany([$variant], $fromLocale, $toLocale, $context)[0];
+    }
 
-        return $this->join($this->providers->translate($pattern, $fromLocale, $toLocale, $context), $arguments);
+    /**
+     * Several variants in one go (one request for providers that support batches).
+     *
+     * @param list<Types> $variants
+     *
+     * @return list<Types> in the same order
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function translateMany(array $variants, string $fromLocale, string $toLocale, string|null $context): array
+    {
+        $patterns = [];
+        $arguments = [];
+
+        foreach ($variants as $variant) {
+            [$pattern, $argument] = $this->split($variant);
+            $patterns[] = $pattern;
+            $arguments[] = $argument;
+        }
+
+        $result = [];
+
+        foreach ($this->providers->translateMany($patterns, $fromLocale, $toLocale, $context) as $index => $translated) {
+            $result[] = $this->join($translated, $arguments[$index]);
+        }
+
+        return $result;
     }
 
     /**

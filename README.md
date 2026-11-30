@@ -431,6 +431,36 @@ $translator = new Translator(
 
 ---
 
+### Batch translation
+
+`getFile()` collects every variant of the file that is missing in the requested language and sends them
+together: one request per source language and context, each distinct text once. A provider gets the whole
+batch when it implements `BatchTranslatorInterface`:
+
+```php
+final class DeepLTranslator implements BatchTranslatorInterface
+{
+    public function translateBatch(array $patterns, string $fromLocale, string $toLocale, ?string $context = null): array
+    {
+        // one API call for all $patterns, results in the same order
+    }
+
+    // translate(), translateWithDetect(), canTranslate() as for TranslatorInterface
+}
+```
+
+Other providers receive the texts one by one. Failures are handled per text: a text that a provider spoils
+(lost placeholder, wrong number of results, exception) is asked from the next provider, the rest is kept.
+
+### Locales
+
+Locales are normalized with php-intl before use, so `EN`, `en`, `en-us`, `en_US` and `EN-us` are one language
+(`en` / `en_US`, the ICU spelling; `zh-hant-tw` becomes `zh_Hant_TW`). An empty or malformed locale throws
+`InvalidLocaleException`. Data stored before this version under other spellings (`en-US`) has to be updated
+to the ICU spelling once, e.g. `UPDATE … SET locale = 'en_US' WHERE locale = 'en-US'`.
+
+---
+
 ## Exceptions
 
 All exceptions implement `TranslatorExceptionInterface`:
@@ -445,6 +475,7 @@ All exceptions implement `TranslatorExceptionInterface`:
 | `UnexpectedTranslateDirectionException` | No registered translator supports the requested locale pair |
 | `TranslationFailedException` | Every translator supporting the locale pair failed (last error in `getPrevious()`) |
 | `LostPlaceholderException` | A translator dropped or invented an argument placeholder (reported as the cause of `TranslationFailedException`) |
+| `InvalidLocaleException` | An empty or malformed locale |
 | `InvalidPaginationException` | `getGroups()`/`getFiles()` called with a page or page size below 1 |
 
 ```php
@@ -469,9 +500,10 @@ Translator                          facade, public API (constructor and methods 
 │
 ├── Translation\TranslationMemory   stored translations of variants: reuse or translate and store
 ├── Translation\VariantTranslator   one variant → providers, ICU arguments as checked placeholders
-├── Translation\ProviderChain       TranslatorInterface[] in order, with fallback
+├── Translation\ProviderChain       TranslatorInterface[] in order, with fallback, batches (BatchTranslatorInterface)
 ├── Plural\LocaleVariator           plural form slots of the target language (PluralRules, SlotKey)
 ├── Services\IcuMessages            parsing/formatting with translator exceptions
+├── Services\LocaleNormalizer       one spelling per locale
 │
 ├── FormatterInterface[]            file format adapters (JSON, YAML, PHP array, …)
 ├── TranslatorInterface[]           external API adapters (DeepL, Google, OpenAI, …)

@@ -6,6 +6,7 @@ namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
+use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
@@ -85,6 +86,9 @@ final readonly class FileService
     {
         $formatter = $this->formatter($format);
         $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+        $items = [];
+        $this->collectVariants($root->id, $locale, $items);
+        $this->memory->translateMissing($items, $locale);
 
         return $formatter->format($this->loadBranch($root->id, $locale));
     }
@@ -280,6 +284,34 @@ final readonly class FileService
         }
 
         $this->writePaths->delete($path->id);
+    }
+
+    /**
+     * Variants of every message of the branch that are not in $locale yet.
+     *
+     * @param list<array{group: Group, key: string, variant: Types}> $items
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    private function collectVariants(PathId $pathId, string $locale, array &$items): void
+    {
+        foreach ($this->readPaths->listByParentId($pathId) as $path) {
+            if ($path->groupId === null) {
+                $this->collectVariants($path->id, $locale, $items);
+
+                continue;
+            }
+
+            $group = $this->readGroups->find($path->groupId);
+
+            if ($group === null || $group->locale === $locale) {
+                continue; // reported by loadMessage(), or nothing to translate
+            }
+
+            foreach ($this->icu->cases($this->icu->parse($group->originalPattern))->types as $key => $variant) {
+                $items[] = ['group' => $group, 'key' => (string) $key, 'variant' => $variant];
+            }
+        }
     }
 
     /**

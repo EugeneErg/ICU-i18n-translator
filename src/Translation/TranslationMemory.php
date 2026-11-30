@@ -98,6 +98,45 @@ final readonly class TranslationMemory
         return $this->link($group, $slot, $translated, $locale, $source);
     }
 
+    /**
+     * Translates every missing variant at once: one provider request per source
+     * language and context, and the same text is sent only once.
+     *
+     * @param list<array{group: Group, key: string, variant: Types}> $items
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function translateMissing(array $items, string $locale): void
+    {
+        $buckets = [];
+
+        foreach ($items as $item) {
+            if ($item['group']->locale === $locale
+                || $this->readTranslates->findByGroup(groupId: $item['group']->id, key: $item['key'], locale: $locale) !== null) {
+                continue;
+            }
+
+            $bucket = $item['group']->locale . "\0" . $item['group']->context;
+            $buckets[$bucket]['fromLocale'] = $item['group']->locale;
+            $buckets[$bucket]['context'] = $item['group']->context;
+            $buckets[$bucket]['texts'][(string) $item['variant']] = $item['variant'];
+            $buckets[$bucket]['items'][] = $item;
+        }
+
+        foreach ($buckets as $bucket) {
+            $texts = array_keys($bucket['texts']);
+            $translated = array_combine(
+                $texts,
+                $this->variantTranslator->translateMany(array_values($bucket['texts']), $bucket['fromLocale'], $locale, $bucket['context']),
+            );
+
+            foreach ($bucket['items'] as $item) {
+                $source = $this->source($item['group'], $item['key'], $item['variant']);
+                $this->link($item['group'], $item['key'], $translated[(string) $item['variant']], $locale, $source);
+            }
+        }
+    }
+
     public function link(Group $group, string $key, Types $translated, string $locale, Translate $source): Translate
     {
         $translate = $this->store((string) $translated, $locale);

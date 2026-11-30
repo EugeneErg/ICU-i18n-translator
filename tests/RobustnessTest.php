@@ -94,6 +94,23 @@ final class RobustnessTest extends TestCase
     }
 
     #[Test]
+    public function noProviderToDetectTheLanguage(): void
+    {
+        $this->expectException(UnexpectedTranslateDirectionException::class);
+
+        $this->translatorWith([new CallbackTranslator(static fn (array $p): array => $p, supports: false)])->translateText('Hello', 'ru');
+    }
+
+    #[Test]
+    public function everyDetectingProviderFailing(): void
+    {
+        $this->expectException(TranslationFailedException::class);
+        $this->expectExceptionMessage('could not detect the language');
+
+        $this->translatorWith([new CallbackTranslator(static fn (array $p): array => $p, detectedLocale: '')])->translateText('Hello', 'ru');
+    }
+
+    #[Test]
     public function undetectedLanguageTriesTheNextProvider(): void
     {
         $blind = new CallbackTranslator(static fn (array $p): array => $p, detectedLocale: '');
