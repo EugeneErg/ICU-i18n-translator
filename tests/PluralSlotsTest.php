@@ -14,6 +14,7 @@ use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
 use EugeneErg\ICUMessageFormatParser\Parser;
 use EugeneErg\ICUMessageFormatParser\Verification\EquivalenceChecker;
 use LogicException;
+use NumberFormatter;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -59,7 +60,7 @@ final class PluralSlotsTest extends TestCase
         $translates = $translator->getTranslates($this->group($store)->id, 'ru');
 
         $this->assertSame(['0', '1', '1@plural:count=few', '1@plural:count=many'], array_map('strval', array_keys($translates)));
-        $this->assertSame('{count} постов', $translates[1]->pattern);
+        $this->assertSame('{count, number} постов', $translates[1]->pattern);
         $this->assertFalse($translates[1]->needsReview);
         $few = $translates['1@plural:count=few'];
         $this->assertNull($few->pattern);
@@ -89,8 +90,38 @@ final class PluralSlotsTest extends TestCase
         $this->assertSame('21 пост', $translator->translateMessage(self::POSTS, ['count' => 21], 'ru', 'en'));
 
         $few = $translator->getTranslates($group->id, 'ru')['1@plural:count=few'];
-        $this->assertSame('{count} поста', $few->pattern);
+        $this->assertSame('{count, number} поста', $few->pattern);
         $this->assertFalse($few->needsReview);
+    }
+
+    #[Test]
+    public function numbersAreFormattedForTheLanguage(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $russian = new NumberFormatter('ru', NumberFormatter::DECIMAL);
+
+        $this->assertSame($russian->format(1000) . ' постов', $translator->translateMessage(self::POSTS, ['count' => 1000], 'ru', 'en'));
+        $this->assertSame('1,000 posts', $translator->translateMessage(self::POSTS, ['count' => 1000], 'en', 'en'));
+
+        // a hand-written {count} is stored as {count, number} too
+        $translator->setTranslate($this->group($store)->id, '1@plural:count=few', 'ru', '{count} поста');
+        $this->assertSame($russian->format(1002) . ' поста', $translator->translateMessage(self::POSTS, ['count' => 1002], 'ru', 'en'));
+    }
+
+    #[Test]
+    public function handWrittenNumberOfAPluralWithOffsetKeepsTheOffset(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory([' others' => ' других'], $store))->translator;
+        $message = '{n, plural, offset:1 =0 {nobody} one {you and # other} other {you and # others}}';
+        $translator->translateMessage($message, ['n' => 0], 'ru', 'en');
+        $group = $this->group($store);
+
+        // # = n − 1 = 4 is Russian `few`; variant 2 is `other`
+        $translator->setTranslate($group->id, '2@plural:n=few', 'ru', 'вы и {n} других');
+
+        $this->assertSame('вы и 4 других', $translator->translateMessage($message, ['n' => 5], 'ru', 'en'));
     }
 
     #[Test]

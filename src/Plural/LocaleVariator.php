@@ -43,7 +43,24 @@ final readonly class LocaleVariator
      */
     public function keys(Types $variator): array
     {
-        return array_map(static fn (array $leaf): string => $leaf['key'], $this->leaves->collect(new Cases([], $variator)));
+        return array_map('strval', array_keys($this->paths($variator)));
+    }
+
+    /**
+     * Selector choices leading to every slot: slot key => [dimension ("plural|count") => option].
+     * Numeric slot keys become int keys of the array.
+     *
+     * @return array<array-key, array<string, string>>
+     */
+    public function paths(Types $variator): array
+    {
+        $result = [];
+
+        foreach ($this->leaves->collect(new Cases([], $variator)) as $leaf) {
+            $result[$leaf['key']] = $leaf['path'];
+        }
+
+        return $result;
     }
 
     private function node(ICUTypeInterface $type, string $locale): ICUTypeInterface

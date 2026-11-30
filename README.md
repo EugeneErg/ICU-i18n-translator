@@ -263,7 +263,8 @@ What happens internally:
 2. Each variant is translated independently — the `{count}` variable placeholder is protected from the API
 3. Results are cached in DB — the next call for the same pattern+locale costs zero API calls
 4. The ICU pattern is reconstructed from translated variants and formatted with `count = 5`
-5. Asking for the language of the message itself (`'en'` here) only registers the message and formats it — no provider is called
+5. Numbers keep the format of the language: `#` is stored as `{count, number}`, so `1000` prints as `1,000` / `1 000`
+6. Asking for the language of the message itself (`'en'` here) only registers the message and formats it — no provider is called
 
 ### Plural forms of the target language
 
@@ -347,6 +348,28 @@ Messages are shared: every file (and every `translateMessage()` call) with the s
 its translations, so changing one file never loses translations used by another, and groups are never
 deleted automatically.
 
+### Import ready translations
+
+A file that is already translated (by people or another tool) can be imported as translations of the stored
+messages instead of replacing them:
+
+```php
+$result = $translator->addFile('json', 'messages', $russianJson, locale: 'ru', asTranslation: true);
+
+$result->imported; // ['auth.login', 'cart.items', …]
+$result->skipped;  // ['auth.old' => 'the file has no such message', …]
+```
+
+- Texts are matched by keys; the messages themselves stay unchanged and no provider is called.
+- A plural translation may have more forms than the message: `{count, plural, one {…} few {…} many {…} other {…}}`
+  for an English `one/other` message fills the `few` and `many` form slots of Russian. A form the translation
+  does not write stays marked `needsReview`.
+- A select option the translation lacks takes its `other` text.
+- Skipped, with the reason in `$result->skipped`: keys the file does not have, a message where the file has an
+  object (and back), translations selecting on other arguments than the message, unknown arguments, and
+  messages that are themselves in that language.
+- Without `asTranslation` the result lists every stored key.
+
 ### Export a translated file
 
 ```php
@@ -386,6 +409,7 @@ $translates = $translator->getTranslates($group->id, locale: 'fr');
 
 // Fix a missing translation manually
 $translator->setTranslate($group->id, key: '1', locale: 'fr', pattern: '{count} éléments');
+// {count} of a plural is stored as {count, number} so the number keeps the format of the language
 
 // Remove a translation (e.g., to force re-translation)
 $translator->deleteTranslateFromGroup($group->id, key: '0', locale: 'fr');

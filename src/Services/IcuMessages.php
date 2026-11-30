@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\AbstractPluralSelect;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\AbstractSelect;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterface;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Variable;
 use EugeneErg\ICUMessageFormatParser\Exceptions\ExceptionInterface as ParserException;
 use EugeneErg\ICUMessageFormatParser\Parser;
 use MessageFormatter;
@@ -33,6 +38,28 @@ final readonly class IcuMessages
         } catch (ParserException $exception) {
             throw new IncorrectTransferPatternException($exception->getMessage(), 0, $exception);
         }
+    }
+
+    /**
+     * A hand-written variant may reference a plural number as `{n}`, which intl prints
+     * unformatted. It is rewritten the way flat variants do it: `{n, number}`, or the
+     * `{n, plural, offset:N other {#}}` stand-in when the plural has an offset.
+     */
+    public function withPluralNumbers(Types $variant, Types $message): Types
+    {
+        $numbers = [];
+
+        foreach ($message->getSelectors() as $selector) {
+            if ($selector instanceof AbstractPluralSelect) {
+                $numbers[$selector->value] ??= $selector->offset === 0
+                    ? Number::create($selector->value)
+                    : $selector::create($selector->value, ['offset' => $selector->offset, AbstractSelect::OTHER => [new Variable('#')]]);
+            }
+        }
+
+        return $variant->map(
+            static fn (ICUTypeInterface $type): ICUTypeInterface => $type instanceof Variable ? $numbers[$type->value] ?? $type : $type,
+        );
     }
 
     public function quote(string $text): string

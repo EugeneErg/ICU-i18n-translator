@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
@@ -19,10 +20,14 @@ use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
+use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
+
+use function is_string;
 
 /**
  * Localization files: a tree of paths whose leaves point to message groups.
@@ -48,16 +53,29 @@ final readonly class FileService
         private TranslationMemory $memory,
         private IcuMessages $icu,
         private LocaleVariator $localeVariator,
+        private TranslatedMessageMapper $mapper,
         private array $formatters,
     ) {
     }
 
     /**
+     * Without $asTranslation the stored file becomes equal to $content (messages in $locale).
+     * With it the file is a translation: its texts are stored as $locale translations of the
+     * messages under the same keys, the messages themselves stay unchanged.
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function addFile(string $format, string $name, string $content, string $locale, string|null $context): void
+    public function addFile(string $format, string $name, string $content, string $locale, string|null $context, bool $asTranslation): ImportResult
     {
-        $this->saveBranch($this->formatter($format)->parse($content), $name, $locale, $context, null);
+        $file = $this->formatter($format)->parse($content);
+
+        if (!$asTranslation) {
+            return $this->saveBranch($file, $name, $locale, $context, null, '');
+        }
+
+        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+
+        return $this->importBranch($file, $root->id, '', $locale);
     }
 
     /**
@@ -128,8 +146,9 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function saveBranch(FilePathContainer $file, string $name, string $locale, string|null $context, PathId|null $parentId): void
+    private function saveBranch(FilePathContainer $file, string $name, string $locale, string|null $context, PathId|null $parentId, string $prefix): ImportResult
     {
+        $result = new ImportResult();
         $path = $this->find($name, $parentId);
 
         if ($path !== null && $path->groupId !== null) {
@@ -145,10 +164,10 @@ final readonly class FileService
             $present[$value] = true;
 
             if ($child instanceof FilePathContainer) {
-                $this->saveBranch($child, $value, $locale, $context, $path->id);
+                $result = $result->merge($this->saveBranch($child, $value, $locale, $context, $path->id, $prefix . $value . '.'));
             } else {
-                $types = $child instanceof Types ? $child : $this->icu->parse($this->icu->quote($child));
-                $this->saveMessage($types, $value, $locale, $context, $path->id);
+                $this->saveMessage($this->message($child), $value, $locale, $context, $path->id);
+                $result = $result->merge(new ImportResult([$prefix . $value]));
             }
         }
 
@@ -157,6 +176,73 @@ final readonly class FileService
                 $this->deletePath($child); // the key was removed from the file
             }
         }
+
+        return $result;
+    }
+
+    /**
+     * @throws TranslatorExceptionInterface
+     */
+    private function importBranch(FilePathContainer $file, PathId $parentId, string $prefix, string $locale): ImportResult
+    {
+        $result = new ImportResult();
+
+        foreach ($file->children as $value => $child) {
+            $value = (string) $value;
+            $key = $prefix . $value;
+            $path = $this->readPaths->findChild($value, $parentId);
+
+            if ($child instanceof FilePathContainer) {
+                $result = $path === null || $path->groupId !== null
+                    ? $result->merge(new ImportResult(skipped: [$key => 'the file has no such object']))
+                    : $result->merge($this->importBranch($child, $path->id, $key . '.', $locale));
+
+                continue;
+            }
+
+            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage($path->groupId, $this->message($child), $locale);
+            $result = $result->merge($reason === null ? new ImportResult([$key]) : new ImportResult(skipped: [$key => $reason]));
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return string|null why the translation was not stored
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    private function importMessage(GroupId $groupId, Types $translation, string $locale): string|null
+    {
+        $group = $this->readGroups->find($groupId) ?? throw new GroupNotFoundException();
+
+        if ($group->locale === $locale) {
+            return 'the message itself is in this language';
+        }
+
+        $original = $this->icu->parse($group->originalPattern);
+        $slots = $this->mapper->map($original, $translation, $locale);
+
+        if (is_string($slots)) {
+            return $slots;
+        }
+
+        $variants = $this->icu->cases($original)->types;
+
+        foreach ($slots as $slot => $types) {
+            $slot = (string) $slot; // numeric slot keys come back as int array keys
+            $this->memory->replace($group, $slot, $types, $locale, $variants[SlotKey::base($slot)]);
+        }
+
+        return null;
+    }
+
+    /**
+     * @throws TranslatorExceptionInterface
+     */
+    private function message(string|Types $child): Types
+    {
+        return $child instanceof Types ? $child : $this->icu->parse($this->icu->quote($child));
     }
 
     private function saveMessage(Types $message, string $name, string $locale, string|null $context, PathId $parentId): void

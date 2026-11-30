@@ -103,8 +103,9 @@ final readonly class CatalogService
     public function setTranslate(GroupId $groupId, string $key, string $locale, string $pattern): Translate
     {
         $group = $this->group($groupId);
+        $message = $this->icu->parse($group->originalPattern);
 
-        if (!in_array($key, $this->slotKeys($this->icu->parse($group->originalPattern), $locale), true)) {
+        if (!in_array($key, $this->slotKeys($message, $locale), true)) {
             throw new UnknownTranslateKeyException($key, $locale);
         }
 
@@ -114,7 +115,7 @@ final readonly class CatalogService
             throw new IncorrectTransferPatternException();
         }
 
-        $pattern = (string) $cases->types[array_key_first($cases->types)];
+        $pattern = (string) $this->icu->withPluralNumbers($cases->types[array_key_first($cases->types)], $message);
         $translate = $this->readTranslates->find($pattern, $locale) ?? $this->writeTranslates->create($pattern, $locale);
         $this->links->deleteByGroupId($groupId, $key, $locale);
         $this->links->create($groupId, $translate->id, $key);

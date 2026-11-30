@@ -87,6 +87,17 @@ final readonly class TranslationMemory
         return $this->link($group, $key, $translated, $locale, $source);
     }
 
+    /**
+     * Stores a ready translation of a slot instead of the current one.
+     */
+    public function replace(Group $group, string $slot, Types $translated, string $locale, Types $sourceVariant): Translate
+    {
+        $source = $this->source($group, SlotKey::base($slot), $sourceVariant);
+        $this->links->deleteByGroupId($group->id, $slot, $locale);
+
+        return $this->link($group, $slot, $translated, $locale, $source);
+    }
+
     public function link(Group $group, string $key, Types $translated, string $locale, Translate $source): Translate
     {
         $translate = $this->store((string) $translated, $locale);

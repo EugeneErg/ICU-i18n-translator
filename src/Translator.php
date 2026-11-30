@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\IcuI18nTranslator;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Translate as TranslateView;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
@@ -22,6 +23,7 @@ use EugeneErg\IcuI18nTranslator\Services\FileService;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\IcuI18nTranslator\Services\MessageService;
 use EugeneErg\IcuI18nTranslator\Translation\ProviderChain;
+use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
 use EugeneErg\IcuI18nTranslator\Translation\VariantTranslator;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
@@ -84,6 +86,7 @@ readonly class Translator
             $memory,
             $icu,
             $localeVariator,
+            new TranslatedMessageMapper($parser, $localeVariator),
             $formatters,
         );
         $this->catalog = new CatalogService(
@@ -124,13 +127,22 @@ readonly class Translator
     }
 
     /**
-     * Makes the stored file equal to $content (messages in $locale).
+     * By default the stored file becomes equal to $content (messages in $locale).
+     * With $asTranslation the content is a translation of the stored file into $locale:
+     * its texts become translations of the messages under the same keys (plural forms
+     * of the language included) and the messages stay unchanged.
      *
      * @throws TranslatorExceptionInterface
      */
-    public function addFile(string $format, string $name, string $content, string $locale, string|null $context = null): void
-    {
-        $this->files->addFile($format, $name, $content, $locale, $context);
+    public function addFile(
+        string $format,
+        string $name,
+        string $content,
+        string $locale,
+        string|null $context = null,
+        bool $asTranslation = false,
+    ): ImportResult {
+        return $this->files->addFile($format, $name, $content, $locale, $context, $asTranslation);
     }
 
     /**
