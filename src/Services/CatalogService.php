@@ -33,6 +33,8 @@ use function in_array;
  */
 final readonly class CatalogService
 {
+    private const PAGE = 500;
+
     public function __construct(
         private ReadGroupRepositoryInterface $readGroups,
         private ReadTranslateRepositoryInterface $readTranslates,
@@ -66,12 +68,20 @@ final readonly class CatalogService
     {
         $group = $this->group($groupId);
         $translates = $this->readTranslates->groupListByKey($groupId, $locale);
+        $links = $this->readTranslates->groupLinksByKey($groupId, $locale);
+        $machine = static fn (string $key): bool|null => isset($translates[$key])
+            ? isset($links[$key]) && $links[$key]->sourceId !== null && $locale !== $group->locale
+            : null;
         $types = $this->icu->parse($group->originalPattern);
         $variants = $types->getAllVariants();
         $result = [];
 
         foreach ($variants as $key => $variant) {
-            $result[(string) $key] = new TranslateView(cases: $variant->cases, pattern: $translates[$key]->pattern ?? null);
+            $result[(string) $key] = new TranslateView(
+                cases: $variant->cases,
+                pattern: $translates[$key]->pattern ?? null,
+                machine: $machine((string) $key),
+            );
         }
 
         // slots for plural forms of the language that the message does not have
@@ -91,6 +101,7 @@ final readonly class CatalogService
                 pattern: $translates[$slot]->pattern ?? null,
                 inheritedFrom: $this->inheritedFrom($slot, $translates),
                 needsReview: !isset($translates[$slot]),
+                machine: $machine($slot),
             );
         }
 
@@ -128,9 +139,51 @@ final readonly class CatalogService
         $this->links->deleteByGroupId($groupId, $key, $locale);
     }
 
+    /**
+     * Removes machine translations into $locale (of one group or of all), keeping the ones
+     * written or imported by people and the messages themselves. The removed ones are
+     * translated again on the next request — for example by a better provider.
+     *
+     * @return int number of removed translations
+     */
+    public function deleteMachineTranslations(GroupId|null $groupId, string $locale): int
+    {
+        $removed = 0;
+
+        foreach ($groupId === null ? $this->allGroups() : [$this->group($groupId)] as $group) {
+            if ($group->locale === $locale) {
+                continue;
+            }
+
+            foreach ($this->readTranslates->groupLinksByKey($group->id, $locale) as $link) {
+                if ($link->sourceId !== null) {
+                    $this->links->deleteByGroupId($group->id, $link->key, $locale);
+                    ++$removed;
+                }
+            }
+        }
+
+        return $removed;
+    }
+
     public function deleteTranslate(TranslateId $translateId): void
     {
         $this->writeTranslates->delete($translateId);
+    }
+
+    /**
+     * @return iterable<Group>
+     */
+    private function allGroups(): iterable
+    {
+        $offset = 0;
+
+        do {
+            $page = $this->readGroups->list($offset, self::PAGE);
+
+            yield from $page;
+            $offset += self::PAGE;
+        } while (count($page) === self::PAGE);
     }
 
     /**

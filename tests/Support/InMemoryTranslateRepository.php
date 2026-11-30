@@ -48,6 +48,21 @@ final readonly class InMemoryTranslateRepository implements ReadTranslateReposit
         return $result;
     }
 
+    public function groupLinksByKey(GroupId $groupId, string $locale): array
+    {
+        $result = [];
+
+        foreach ($this->store->groupTranslates as $link) {
+            $translate = $this->store->translates[$link->translateId->value] ?? null;
+
+            if ($link->groupId->value === $groupId->value && $translate !== null && $translate->locale === $locale) {
+                $result[$link->key] = $link;
+            }
+        }
+
+        return $result;
+    }
+
     public function keysListByKey(GroupId $groupId, string $locale, array $keys): array
     {
         return array_intersect_key($this->groupListByKey($groupId, $locale), array_flip($keys));

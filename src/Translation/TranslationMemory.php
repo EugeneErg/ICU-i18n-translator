@@ -88,14 +88,17 @@ final readonly class TranslationMemory
     }
 
     /**
-     * Stores a ready translation of a slot instead of the current one.
+     * Stores a translation written by a person instead of the current one.
+     * It is linked without a source, which marks it as not machine made.
      */
     public function replace(Group $group, string $slot, Types $translated, string $locale, Types $sourceVariant): Translate
     {
-        $source = $this->source($group, SlotKey::base($slot), $sourceVariant);
+        $this->source($group, SlotKey::base($slot), $sourceVariant);
         $this->links->deleteByGroupId($group->id, $slot, $locale);
+        $translate = $this->store((string) $translated, $locale);
+        $this->links->create(groupId: $group->id, translateId: $translate->id, key: $slot);
 
-        return $this->link($group, $slot, $translated, $locale, $source);
+        return $translate;
     }
 
     /**

@@ -431,6 +431,21 @@ $translator = new Translator(
 
 ---
 
+### Machine and manual translations
+
+`getTranslates()` tells who made each translation: `machine: true` for providers, `false` for translations
+written with `setTranslate()` or imported with `addFile(..., asTranslation: true)` (and for the message
+itself), `null` when the slot has no own translation. Providers only fill empty slots, so they never
+overwrite a manual translation.
+
+To refresh machine translations — after switching to a better provider, say — remove them; manual ones stay
+and the removed ones are translated again when requested:
+
+```php
+$translator->deleteMachineTranslations(null, 'ru');          // every message
+$translator->deleteMachineTranslations($group->id, 'ru');    // one message
+```
+
 ### Batch translation
 
 `getFile()` collects every variant of the file that is missing in the requested language and sends them
@@ -515,6 +530,7 @@ Read and Write repositories are separate interfaces. This lets you point reads a
 Repository contracts worth knowing:
 
 - `WriteTranslateRepositoryInterface::delete()` also removes the group links of the translate and clears it as a source (a cascade / "set null" foreign key does this).
+- `ReadTranslateRepositoryInterface::groupLinksByKey()` returns the group links in a locale; a link with `source_id` is a machine translation (no schema change: the column already exists).
 - `WriteGroupRepositoryInterface::delete()` is never called by the library: groups are shared translation memory.
 
 The services are `@internal`: use them through `Translator`.

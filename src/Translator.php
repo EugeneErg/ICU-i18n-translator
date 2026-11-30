@@ -199,6 +199,20 @@ readonly class Translator
         $this->catalog->deleteTranslateFromGroup($groupId, $key, $this->locales->normalize($locale));
     }
 
+    /**
+     * Removes machine translations into $locale of one group, or of every group when
+     * $groupId is null; translations written or imported by people stay. The removed
+     * ones are translated again when requested.
+     *
+     * @return int number of removed translations
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function deleteMachineTranslations(GroupId|null $groupId, string $locale): int
+    {
+        return $this->catalog->deleteMachineTranslations($groupId, $this->locales->normalize($locale));
+    }
+
     public function deleteTranslate(TranslateId $translateId): void
     {
         $this->catalog->deleteTranslate($translateId);
