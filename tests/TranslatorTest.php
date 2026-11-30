@@ -52,9 +52,6 @@ use function is_string;
  */
 final class TranslatorTest extends TestCase
 {
-    /**
-     * @phpstan-ignore property.uninitialized
-     */
     private Parser $parser;
 
     protected function setUp(): void
@@ -103,7 +100,7 @@ final class TranslatorTest extends TestCase
             ->willReturnOnConsecutiveCalls($sourceTranslate, $targetTranslate);
         $s['writeGroupTranslate']->method('create')->willReturn($this->makeGroupTranslate());
 
-        $ext = $this->createStub(TranslatorInterface::class);
+        $ext = self::createStub(TranslatorInterface::class);
         $ext->method('canTranslate')->willReturn(true);
         $ext->method('translate')->willReturnCallback(
             static fn (array $p): array => array_map(
@@ -136,7 +133,7 @@ final class TranslatorTest extends TestCase
             ->willReturnOnConsecutiveCalls($sourceTranslate, $targetTranslate);
         $s['writeGroupTranslate']->method('create')->willReturn($this->makeGroupTranslate());
 
-        $ext = $this->createStub(TranslatorInterface::class);
+        $ext = self::createStub(TranslatorInterface::class);
         $ext->method('canTranslate')->willReturn(true);
         $ext->method('translateWithDetect')->willReturnCallback(
             static function (array $p): Translated {
@@ -175,7 +172,7 @@ final class TranslatorTest extends TestCase
         $s['writeTranslate']->method('create')->willReturn($targetTranslate);
         $s['writeGroupTranslate']->method('create')->willReturn($this->makeGroupTranslate());
 
-        $ext = $this->createStub(TranslatorInterface::class);
+        $ext = self::createStub(TranslatorInterface::class);
         $ext->method('canTranslate')->willReturn(true);
         $ext->method('translate')->willReturnCallback(
             static fn (array $p): array => array_map(
@@ -202,7 +199,7 @@ final class TranslatorTest extends TestCase
         $s['writeTranslate']->method('create')->willReturn($this->makeTranslate());
         $s['writeGroupTranslate']->method('create')->willReturn($this->makeGroupTranslate());
 
-        $ext = $this->createStub(TranslatorInterface::class);
+        $ext = self::createStub(TranslatorInterface::class);
         $ext->method('canTranslate')->willReturn(false);
 
         $this->expectException(UnexpectedTranslateDirectionException::class);
@@ -318,6 +315,7 @@ final class TranslatorTest extends TestCase
     public function setTranslateThrowsOnMultipleVariants(): void
     {
         $s = $this->stubs();
+        $s['readGroup']->method('find')->willReturn($this->makeGroup());
 
         $this->expectException(IncorrectTransferPatternException::class);
 
@@ -333,6 +331,7 @@ final class TranslatorTest extends TestCase
     public function setTranslateCreatesNewTranslateWhenNotFound(): void
     {
         $s = $this->stubs();
+        $s['readGroup']->method('find')->willReturn($this->makeGroup());
         $newTranslate = $this->makeTranslate(id: 'new', pattern: 'Bonjour', locale: 'fr');
 
         $s['readTranslate']->method('find')->willReturn(null);
@@ -357,6 +356,7 @@ final class TranslatorTest extends TestCase
     public function setTranslateReusesExistingTranslate(): void
     {
         $s = $this->stubs();
+        $s['readGroup']->method('find')->willReturn($this->makeGroup());
         $existingTranslate = $this->makeTranslate(id: 'existing', pattern: 'Bonjour', locale: 'fr');
 
         $s['readTranslate']->method('find')->willReturn($existingTranslate);
@@ -576,7 +576,7 @@ final class TranslatorTest extends TestCase
         $s = $this->stubs();
         $s['readPath']->method('findRoot')->willReturn(null);
 
-        $formatter = $this->createStub(FormatterInterface::class);
+        $formatter = self::createStub(FormatterInterface::class);
 
         $this->expectException(FileNotFoundException::class);
 
@@ -592,7 +592,7 @@ final class TranslatorTest extends TestCase
         $s['readPath']->method('findRoot')->willReturn($root);
         $s['readPath']->method('listByParentId')->willReturn([]);
 
-        $formatter = $this->createStub(FormatterInterface::class);
+        $formatter = self::createStub(FormatterInterface::class);
         $formatter->method('format')->willReturn('{"key":"value"}');
 
         $result = $this->makeTranslator($s, formatter: $formatter)->getFile('json', 'messages', 'en');
@@ -610,9 +610,12 @@ final class TranslatorTest extends TestCase
     #[Test]
     public function setTranslateThrowsIncorrectPatternExceptionOnPluralInput(): void
     {
+        $s = $this->stubs();
+        $s['readGroup']->method('find')->willReturn($this->makeGroup());
+
         $this->expectException(IncorrectTransferPatternException::class);
 
-        $this->makeTranslator($this->stubs())->setTranslate(
+        $this->makeTranslator($s)->setTranslate(
             new GroupId('g1'),
             '0',
             'fr',
@@ -677,7 +680,7 @@ final class TranslatorTest extends TestCase
             });
         $s['writeTranslate'] = $mockWT;
 
-        $ext = $this->createStub(TranslatorInterface::class);
+        $ext = self::createStub(TranslatorInterface::class);
         $ext->method('canTranslate')->willReturn(true);
         $ext->method('translateWithDetect')->willReturnCallback(
             static function (array $p) use ($translatedPat): Translated {
@@ -725,7 +728,7 @@ final class TranslatorTest extends TestCase
         $s['writeGroup']->method('create')->willReturn($newGroup);
 
         $deletedIds = [];
-        $writePath = $this->createStub(WritePathRepositoryInterface::class);
+        $writePath = self::createStub(WritePathRepositoryInterface::class);
         $writePath->method('delete')->willReturnCallback(
             static function (PathId $id) use (&$deletedIds): void {
                 $deletedIds[] = $id->value;
@@ -734,7 +737,7 @@ final class TranslatorTest extends TestCase
         $writePath->method('create')->willReturn($newPath);
         $s['writePath'] = $writePath;
 
-        $formatter = $this->createStub(FormatterInterface::class);
+        $formatter = self::createStub(FormatterInterface::class);
         $formatter->method('parse')->willReturn(
             new FilePathContainer(
                 children: ['greeting' => 'Bonjour'],
@@ -789,7 +792,7 @@ final class TranslatorTest extends TestCase
         $mockWP->expects($this->once())->method('create')->willReturn($newPath);
         $s['writePath'] = $mockWP;
 
-        $formatter = $this->createStub(FormatterInterface::class);
+        $formatter = self::createStub(FormatterInterface::class);
         $formatter->method('parse')->willReturn(
             new FilePathContainer(
                 children: ['greeting' => 'Bonjour'],
@@ -810,13 +813,13 @@ final class TranslatorTest extends TestCase
     private function stubs(): array
     {
         return [
-            'readGroup' => $this->createStub(ReadGroupRepositoryInterface::class),
-            'writeGroup' => $this->createStub(WriteGroupRepositoryInterface::class),
-            'readTranslate' => $this->createStub(ReadTranslateRepositoryInterface::class),
-            'writeTranslate' => $this->createStub(WriteTranslateRepositoryInterface::class),
-            'writeGroupTranslate' => $this->createStub(WriteGroupTranslateRepositoryInterface::class),
-            'readPath' => $this->createStub(ReadPathRepositoryInterface::class),
-            'writePath' => $this->createStub(WritePathRepositoryInterface::class),
+            'readGroup' => self::createStub(ReadGroupRepositoryInterface::class),
+            'writeGroup' => self::createStub(WriteGroupRepositoryInterface::class),
+            'readTranslate' => self::createStub(ReadTranslateRepositoryInterface::class),
+            'writeTranslate' => self::createStub(WriteTranslateRepositoryInterface::class),
+            'writeGroupTranslate' => self::createStub(WriteGroupTranslateRepositoryInterface::class),
+            'readPath' => self::createStub(ReadPathRepositoryInterface::class),
+            'writePath' => self::createStub(WritePathRepositoryInterface::class),
         ];
     }
 

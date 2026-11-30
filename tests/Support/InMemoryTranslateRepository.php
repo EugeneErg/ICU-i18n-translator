@@ -1,0 +1,66 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support;
+
+use EugeneErg\IcuI18nTranslator\Entities\Translate;
+use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
+use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
+
+final readonly class InMemoryTranslateRepository implements ReadTranslateRepositoryInterface, WriteTranslateRepositoryInterface
+{
+    public function __construct(private InMemoryStore $store)
+    {
+    }
+
+    public function find(string $pattern, string|null $locale = null): Translate|null
+    {
+        foreach ($this->store->translates as $translate) {
+            if ($translate->pattern === $pattern && ($locale === null || $translate->locale === $locale)) {
+                return $translate;
+            }
+        }
+
+        return null;
+    }
+
+    public function findByGroup(GroupId $groupId, string $key, string $locale): Translate|null
+    {
+        return $this->groupListByKey($groupId, $locale)[$key] ?? null;
+    }
+
+    public function groupListByKey(GroupId $groupId, string $locale): array
+    {
+        $result = [];
+
+        foreach ($this->store->groupTranslates as $link) {
+            $translate = $this->store->translates[$link->translateId->value] ?? null;
+
+            if ($link->groupId->value === $groupId->value && $translate !== null && $translate->locale === $locale) {
+                $result[$link->key] = $translate;
+            }
+        }
+
+        return $result;
+    }
+
+    public function keysListByKey(GroupId $groupId, string $locale, array $keys): array
+    {
+        return array_intersect_key($this->groupListByKey($groupId, $locale), array_flip($keys));
+    }
+
+    public function create(string $pattern, string $locale): Translate
+    {
+        $translate = new Translate(new TranslateId($this->store->nextId()), $pattern, $locale);
+
+        return $this->store->translates[$translate->id->value] = $translate;
+    }
+
+    public function delete(TranslateId $translateId): void
+    {
+        unset($this->store->translates[$translateId->value]);
+    }
+}

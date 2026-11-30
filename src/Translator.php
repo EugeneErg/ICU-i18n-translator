@@ -15,6 +15,9 @@ use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnexpectedTranslateDirectionException;
+use EugeneErg\IcuI18nTranslator\Exceptions\UnknownTranslateKeyException;
+use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
+use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
@@ -32,7 +35,9 @@ use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\ICUMessageFormatParser\Parser;
 use MessageFormatter;
 
+use function array_slice;
 use function count;
+use function in_array;
 
 readonly class Translator
 {
@@ -51,6 +56,7 @@ readonly class Translator
         private Parser $parser,
         private array $translators,
         private array $formatters,
+        private LocaleVariator $localeVariator = new LocaleVariator(),
     ) {
     }
 
@@ -88,7 +94,13 @@ readonly class Translator
     ): string {
         $types = $this->parser->parse($pattern);
         $cases = $this->parser->typesToCases($types);
-        $key = $this->messageFormat(locale: $toLocale, pattern: (string) $cases->variator, values: $values);
+        // the slot follows the plural rules of the target language; its base key is the variant to translate
+        $slot = $this->messageFormat(
+            locale: $toLocale,
+            pattern: (string) $this->localeVariator->forLocale($cases->variator, $toLocale),
+            values: $values,
+        );
+        $key = SlotKey::base($slot);
         $groupOriginalPattern = (string) $types;
         $groupPattern = (string) $cases->variator;
         $group = $this->readGroupRepository->findByPattern(originalPattern: $groupOriginalPattern, context: $context, locale: $fromLocale);
@@ -119,8 +131,8 @@ readonly class Translator
             $fromLocale = $sourceTranslate->locale;
             $originalGroupTranslateIsEmpty = true;
         } elseif ($group !== null) {
-            // если исходный язык задан и есть группа, то возможно есть и перевод
-            $result = $this->readTranslateRepository->findByGroup(groupId: $group->id, key: $key, locale: $toLocale);
+            // если исходный язык задан и есть группа, то возможно есть и перевод (своего слота или того, на который он опирается)
+            $result = $this->findSlotTranslate(groupId: $group->id, slot: $slot, locale: $toLocale);
 
             if ($result !== null) {
                 // если перевод есть, возвращаем его
@@ -203,7 +215,7 @@ readonly class Translator
     }
 
     /**
-     * @return array<string, DataTransferObjects\Translate>
+     * @return array<array-key, DataTransferObjects\Translate> slot key => translate (numeric keys become int)
      *
      * @throws TranslatorExceptionInterface
      */
@@ -227,6 +239,37 @@ readonly class Translator
             );
         }
 
+        // slots for plural forms of the language that the message does not have
+        foreach ($this->slotKeys($types, $locale) as $slot) {
+            if (!SlotKey::isDerived($slot)) {
+                continue;
+            }
+
+            $cases = $variants[(int) SlotKey::base($slot)]->cases ?? [];
+
+            foreach (SlotKey::parts($slot) as [$type, $variable, $category]) {
+                $cases[$type][$variable] = $category;
+            }
+
+            $inheritedFrom = null;
+
+            foreach (array_slice(SlotKey::fallbacks($slot), 1) as $fallback) {
+                // a variant is always usable (it is translated on demand), a derived slot only when filled
+                if (isset($translates[$fallback]) || !SlotKey::isDerived($fallback)) {
+                    $inheritedFrom = $fallback;
+
+                    break;
+                }
+            }
+
+            $result[$slot] = new DataTransferObjects\Translate(
+                cases: $cases,
+                pattern: $translates[$slot]->pattern ?? null,
+                inheritedFrom: $inheritedFrom,
+                needsReview: !isset($translates[$slot]),
+            );
+        }
+
         return $result;
     }
 
@@ -235,6 +278,16 @@ readonly class Translator
      */
     public function setTranslate(GroupId $groupId, string $key, string $locale, string $pattern): Translate
     {
+        $group = $this->readGroupRepository->find($groupId);
+
+        if ($group === null) {
+            throw new GroupNotFoundException();
+        }
+
+        if (!in_array($key, $this->slotKeys($this->parser->parse($group->originalPattern), $locale), true)) {
+            throw new UnknownTranslateKeyException($key, $locale);
+        }
+
         $types = $this->parser->parse($pattern);
         $cases = $this->parser->typesToCases($types);
 
@@ -485,6 +538,34 @@ readonly class Translator
         return new Types($result);
     }
 
+    /**
+     * Translation of a slot, or of the nearest slot it falls back to.
+     */
+    private function findSlotTranslate(GroupId $groupId, string $slot, string $locale): Translate|null
+    {
+        foreach (SlotKey::fallbacks($slot) as $key) {
+            $translate = $this->readTranslateRepository->findByGroup(groupId: $groupId, key: $key, locale: $locale);
+
+            if ($translate !== null) {
+                return $translate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * All slot keys of a message for a language: its variants plus derived plural forms.
+     *
+     * @return list<string>
+     */
+    private function slotKeys(Types $types, string $locale): array
+    {
+        $cases = $this->parser->typesToCases($types);
+
+        return $this->localeVariator->keys($this->localeVariator->forLocale($cases->variator, $locale));
+    }
+
     private function saveFile(
         FilePathContainer $file,
         string $name,
@@ -544,12 +625,14 @@ readonly class Translator
 
         $cases = $this->parser->typesToCases($types);
         $result = $this->readTranslateRepository->groupListByKey($group->id, $locale);
-        $needKeys = array_diff(array_keys($cases->types), array_keys($result));
+        $needKeys = array_values(array_diff(array_map('strval', array_keys($cases->types)), array_map('strval', array_keys($result))));
         $sources = $needKeys === []
             ? []
             : $this->readTranslateRepository->keysListByKey($group->id, $group->locale, $needKeys);
 
         foreach ($cases->types as $key => $variant) {
+            $key = (string) $key; // variant keys are numeric, repositories take strings
+
             if (!isset($result[$key])) {
                 if (isset($sources[$key])) {
                     $source = $sources[$key];
@@ -564,7 +647,7 @@ readonly class Translator
                     variant: $variant,
                     fromLocale: $group->locale,
                     toLocale: $locale,
-                    key: (string) $key,
+                    key: $key,
                     context: $group->context,
                     groupId: $group->id,
                     sourceId: $source->id,
@@ -572,15 +655,22 @@ readonly class Translator
             }
         }
 
+        $variator = $this->localeVariator->forLocale($cases->variator, $locale);
         $translateVariants = [];
 
-        foreach ($result as $key => $translate) {
-            $translateVariants[$key] = $this->parser->parse($translate->pattern);
+        foreach ($this->localeVariator->keys($variator) as $slot) {
+            foreach (SlotKey::fallbacks($slot) as $fallback) {
+                if (isset($result[$fallback])) {
+                    $translateVariants[$slot] = $this->parser->parse($result[$fallback]->pattern);
+
+                    break;
+                }
+            }
         }
 
         return $this->parser->casesToTypes(new Cases(
             types: $translateVariants,
-            variator: $cases->variator,
+            variator: $variator,
         ));
     }
 

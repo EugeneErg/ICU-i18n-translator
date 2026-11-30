@@ -264,6 +264,37 @@ What happens internally:
 3. Results are cached in DB — the next call for the same pattern+locale costs zero API calls
 4. The ICU pattern is reconstructed from translated variants and formatted with `count = 5`
 
+### Plural forms of the target language
+
+Languages have different plural categories: English has `one`/`other`, Russian `one`/`few`/`many`/`other`,
+Arabic six of them. The library never invents translations, but it gives every form of the target language
+its own **slot**, so a missing form can be filled:
+
+```php
+$pattern = '{count, plural, one {# post} other {# posts}}';
+
+$translator->translateMessage($pattern, ['count' => 2], 'ru', 'en'); // '2 постов' — `few` uses the `other` variant
+
+$translates = $translator->getTranslates($group->id, 'ru');
+// '0'                  => one
+// '1'                  => other
+// '1@plural:count=few' => Translate(pattern: null, inheritedFrom: '1', needsReview: true)
+// '1@plural:count=many'=> Translate(pattern: null, inheritedFrom: '1', needsReview: true)
+
+$translator->setTranslate($group->id, '1@plural:count=few', 'ru', '{count} поста');
+
+$translator->translateMessage($pattern, ['count' => 2], 'ru', 'en'); // '2 поста'
+$translator->getFile('json', 'messages', 'ru');
+// {count, plural, one {# пост} few {# поста} other {# постов}}
+```
+
+- The forms come from CLDR rules of the target language (php-intl). Exact options (`=0`) that cover all numbers of a category make its slot unnecessary.
+- An empty slot uses the translation of the variant it would fall into (`other` here), so **nothing changes until a slot is filled** and no extra machine translations are made. This is checked by tests on several languages: with empty slots every number is formatted exactly as before.
+- `needsReview` marks the slots that still borrow a translation; `inheritedFrom` says from which key.
+- A key with several plurals looks like `5@plural:n=few@plural:p=many`; an empty one falls back to the slot without some of its parts, then to the variant.
+- `setTranslate()` accepts only keys of the message and of the language (`UnknownTranslateKeyException` otherwise).
+- No database changes: slot keys are ordinary values of `group_translates.key`.
+
 ### Translate ICU select
 
 ```php
@@ -342,7 +373,8 @@ foreach ($groups as $group) {
 $translates = $translator->getTranslates($group->id, locale: 'fr');
 // [
 //   '0' => Translate(cases: ['plural' => ['count' => 'one']], pattern: '{count} élément'),
-//   '1' => Translate(cases: ['plural' => ['count' => null]],  pattern: null),  // missing
+//   '1' => Translate(cases: ['plural' => ['count' => ['one']]], pattern: null),  // missing
+//   …plural form slots of the language, see "Plural forms of the target language"
 // ]
 
 // Fix a missing translation manually
@@ -376,7 +408,8 @@ All exceptions implement `TranslatorExceptionInterface`:
 |---|---|
 | `FormatNotFoundException` | Unknown file format key passed to `addFile()`/`getFile()` |
 | `FileNotFoundException` | File not found in DB when calling `getFile()` |
-| `GroupNotFoundException` | Group not found when calling `getTranslates()` |
+| `GroupNotFoundException` | Group not found when calling `getTranslates()` or `setTranslate()` |
+| `UnknownTranslateKeyException` | `setTranslate()` called with a key that is neither a variant nor a plural form slot of the language |
 | `IncorrectTransferPatternException` | Invalid ICU pattern or `setTranslate()` called with a multi-variant pattern |
 | `UnexpectedTranslateDirectionException` | No registered translator supports the requested locale pair |
 
@@ -397,6 +430,7 @@ try {
 ```
 Translator
 ├── TranslatorInterface[]          external API adapters (DeepL, Google, OpenAI, …)
+├── Plural\LocaleVariator          plural form slots of the target language (Plural\PluralRules, Plural\SlotKey)
 ├── FormatterInterface[]           file format adapters (JSON, YAML, PHP array, …)
 │
 ├── ReadGroupRepositoryInterface   \
@@ -415,9 +449,13 @@ Read and Write repositories are separate interfaces. This lets you point reads a
 ## Static analysis & tests
 
 ```bash
-./vendor/bin/phpstan analyse   # level: max with bleedingEdge
-./vendor/bin/phpunit
+composer check      # pint --test + phpstan (level max, strict rules) + phpunit
+composer fix        # apply code style (Laravel Pint, rules in pint.json)
+composer coverage   # coverage report (needs pcov or xdebug)
 ```
+
+Besides unit tests with mocks, `tests/PluralSlotsTest.php` runs the translator end to end on in-memory
+repositories (`tests/Support`) and checks the output with php-intl (`EquivalenceChecker` of the parser).
 
 ---
 
