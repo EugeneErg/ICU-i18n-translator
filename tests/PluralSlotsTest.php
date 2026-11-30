@@ -1,0 +1,256 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use EugeneErg\IcuI18nTranslator\Entities\Group;
+use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
+use EugeneErg\IcuI18nTranslator\Exceptions\UnknownTranslateKeyException;
+use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
+use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
+use EugeneErg\ICUMessageFormatParser\Assembler\TreeCasesAssembler;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
+use EugeneErg\ICUMessageFormatParser\Parser;
+use EugeneErg\ICUMessageFormatParser\Verification\EquivalenceChecker;
+use LogicException;
+use NumberFormatter;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Tests\Support\InMemoryStore;
+use Tests\Support\InMemoryTranslateRepository;
+use Tests\Support\TranslatorFactory;
+
+use const JSON_THROW_ON_ERROR;
+use const JSON_UNESCAPED_UNICODE;
+use const PHP_EOL;
+
+/**
+ * Plural forms of the target language that the source message does not have.
+ *
+ * @internal
+ */
+final class PluralSlotsTest extends TestCase
+{
+    private const POSTS = '{count, plural, one {# post} other {# posts}}';
+
+    private const DICTIONARY = [' posts' => ' постов', ' post' => ' пост'];
+
+    #[Test]
+    public function fileIsUnchangedWhileSlotsAreEmpty(): void
+    {
+        $factory = new TranslatorFactory(self::DICTIONARY);
+        $translator = $factory->translator;
+        $machine = $factory->machine;
+        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+
+        $this->assertSame($this->json('{count, plural, one {# пост} other {# постов}}'), $translator->getFile('json', 'messages', 'ru'));
+        $this->assertSame(['{0} post', '{0} posts'], $machine->requests, 'only variants of the message are machine translated');
+    }
+
+    #[Test]
+    public function listsFormSlotsForReview(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+        $translator->getFile('json', 'messages', 'ru');
+
+        $translates = $translator->getTranslates($this->group($store)->id, 'ru');
+
+        $this->assertSame(['0', '1', '1@plural:count=few', '1@plural:count=many'], array_map('strval', array_keys($translates)));
+        $this->assertSame('{count, number} постов', $translates[1]->pattern);
+        $this->assertFalse($translates[1]->needsReview);
+        $few = $translates['1@plural:count=few'];
+        $this->assertNull($few->pattern);
+        $this->assertSame('1', $few->inheritedFrom);
+        $this->assertTrue($few->needsReview);
+        $this->assertSame('few', $few->cases['plural']['count']);
+    }
+
+    #[Test]
+    public function filledSlotIsUsedForItsForm(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+        $translator->getFile('json', 'messages', 'ru');
+        $group = $this->group($store);
+
+        $translator->setTranslate($group->id, '1@plural:count=few', 'ru', '{count} поста');
+
+        $this->assertSame(
+            $this->json('{count, plural, one {# пост} few {# поста} other {# постов}}'),
+            $translator->getFile('json', 'messages', 'ru'),
+        );
+        $this->assertSame('2 поста', $translator->translateMessage(self::POSTS, ['count' => 2], 'ru', 'en'));
+        $this->assertSame('22 поста', $translator->translateMessage(self::POSTS, ['count' => 22], 'ru', 'en'));
+        $this->assertSame('5 постов', $translator->translateMessage(self::POSTS, ['count' => 5], 'ru', 'en'));
+        $this->assertSame('21 пост', $translator->translateMessage(self::POSTS, ['count' => 21], 'ru', 'en'));
+
+        $few = $translator->getTranslates($group->id, 'ru')['1@plural:count=few'];
+        $this->assertSame('{count, number} поста', $few->pattern);
+        $this->assertFalse($few->needsReview);
+    }
+
+    #[Test]
+    public function numbersAreFormattedForTheLanguage(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $russian = new NumberFormatter('ru', NumberFormatter::DECIMAL);
+
+        $this->assertSame($russian->format(1000) . ' постов', $translator->translateMessage(self::POSTS, ['count' => 1000], 'ru', 'en'));
+        $this->assertSame('1,000 posts', $translator->translateMessage(self::POSTS, ['count' => 1000], 'en', 'en'));
+
+        // a hand-written {count} is stored as {count, number} too
+        $translator->setTranslate($this->group($store)->id, '1@plural:count=few', 'ru', '{count} поста');
+        $this->assertSame($russian->format(1002) . ' поста', $translator->translateMessage(self::POSTS, ['count' => 1002], 'ru', 'en'));
+    }
+
+    #[Test]
+    public function handWrittenNumberOfAPluralWithOffsetKeepsTheOffset(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory([' others' => ' других'], $store))->translator;
+        $message = '{n, plural, offset:1 =0 {nobody} one {you and # other} other {you and # others}}';
+        $translator->translateMessage($message, ['n' => 0], 'ru', 'en');
+        $group = $this->group($store);
+
+        // # = n − 1 = 4 is Russian `few`; variant 2 is `other`
+        $translator->setTranslate($group->id, '2@plural:n=few', 'ru', 'вы и {n} других');
+
+        $this->assertSame('вы и 4 других', $translator->translateMessage($message, ['n' => 5], 'ru', 'en'));
+    }
+
+    #[Test]
+    public function translateMessageFallsBackToTheVariant(): void
+    {
+        $factory = new TranslatorFactory(self::DICTIONARY);
+        $translator = $factory->translator;
+        $machine = $factory->machine;
+
+        $this->assertSame('22 постов', $translator->translateMessage(self::POSTS, ['count' => 22], 'ru', 'en'));
+        $this->assertSame('5 постов', $translator->translateMessage(self::POSTS, ['count' => 5], 'ru', 'en'));
+        $this->assertSame(['{0} posts'], $machine->requests, 'the form slot reuses the translation of its variant');
+    }
+
+    #[Test]
+    public function newLanguageReusesTheSourceVariants(): void
+    {
+        $factory = new TranslatorFactory(self::DICTIONARY + [' пост' => ' post']);
+        $translator = $factory->translator;
+
+        $this->assertSame('2 постов', $translator->translateMessage(self::POSTS, ['count' => 2], 'ru', 'en'));
+        // the group exists, Polish has no translation yet: the slot falls back, the variant is translated
+        $this->assertSame('2 постов', $translator->translateMessage(self::POSTS, ['count' => 2], 'pl', 'en'));
+        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+        $this->assertSame($this->json('{count, plural, one {# пост} other {# постов}}'), $translator->getFile('json', 'messages', 'pl'));
+        $this->assertSame(['{0} posts', '{0} posts', '{0} post'], $factory->machine->requests);
+    }
+
+    #[Test]
+    public function rejectsUnknownKeys(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+
+        $this->expectException(UnknownTranslateKeyException::class);
+        $this->expectExceptionMessage('Unknown translate key "1@plural:count=few" for locale "en".');
+
+        // English has no `few`
+        $translator->setTranslate($this->group($store)->id, '1@plural:count=few', 'en', '{count} posts');
+    }
+
+    #[Test]
+    public function rejectsTypos(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+
+        $this->expectException(UnknownTranslateKeyException::class);
+
+        $translator->setTranslate($this->group($store)->id, '1@plural:count=fiew', 'ru', '{count} поста');
+    }
+
+    #[Test]
+    public function setTranslateNeedsAnExistingGroup(): void
+    {
+        $this->expectException(GroupNotFoundException::class);
+
+        (new TranslatorFactory([]))->translator->setTranslate(new GroupId('missing'), '0', 'ru', 'x');
+    }
+
+    /**
+     * Until somebody fills a form slot, every number must be formatted exactly as
+     * with the message rebuilt on the original variator (the behaviour before slots).
+     */
+    #[DataProvider('provideEmptySlotsKeepTheFormattedTextCases')]
+    #[Test]
+    public function emptySlotsKeepTheFormattedText(string $template, string $locale): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(['item' => 'элемент', 'page' => 'страница'], $store))->translator;
+        $translator->addFile('json', 'messages', $this->json($template), 'en');
+
+        /** @var array{m: string} $file */
+        $file = json_decode($translator->getFile('json', 'messages', $locale), true, 512, JSON_THROW_ON_ERROR);
+
+        $previous = $locale === 'en' ? $template : $this->previousScheme($store, $locale); // the source language returns the template
+        $difference = (new EquivalenceChecker())->firstDifference($previous, $file['m'], $locale);
+        $this->assertNull($difference, $file['m'] . PHP_EOL . $difference?->describe());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideEmptySlotsKeepTheFormattedTextCases(): iterable
+    {
+        $templates = [
+            'one/other' => '{n, plural, one {# item} other {# items}}',
+            'exact zero' => '{n, plural, =0 {no items} one {# item} other {# items}}',
+            'with select' => '{g, select, f {She} other {He}} has {n, plural, one {# item} other {# items}}',
+            'two plurals' => '{n, plural, one {# item} other {# items}} on {p, plural, one {# page} other {# pages}}',
+            'offset' => '{n, plural, offset:1 =0 {nobody} =1 {you} one {you and # other} other {you and # others}}',
+            'ordinal' => '{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} item',
+        ];
+
+        foreach ($templates as $name => $template) {
+            foreach (['ru', 'pl', 'ar', 'fr', 'en'] as $locale) {
+                yield $name . ' → ' . $locale => [$template, $locale];
+            }
+        }
+    }
+
+    private function previousScheme(InMemoryStore $store, string $locale): string
+    {
+        $parser = new Parser();
+        $group = $this->group($store);
+        $cases = $parser->typesToCases($parser->parse($group->originalPattern));
+        $translates = (new InMemoryTranslateRepository($store))->groupListByKey($group->id, $locale);
+        $variants = [];
+
+        foreach (array_keys($cases->types) as $key) {
+            $variants[$key] = $parser->parse($translates[$key]->pattern ?? throw new LogicException('Missing ' . $key));
+            $this->assertFalse(SlotKey::isDerived((string) $key));
+        }
+
+        return (string) $parser->casesToTypes(new Cases($variants, $cases->variator), new TreeCasesAssembler());
+    }
+
+    private function group(InMemoryStore $store): Group
+    {
+        $group = reset($store->groups);
+        $this->assertInstanceOf(Group::class, $group);
+
+        return $group;
+    }
+
+    private function json(string $message): string
+    {
+        return (string) json_encode(['m' => $message], JSON_UNESCAPED_UNICODE);
+    }
+}

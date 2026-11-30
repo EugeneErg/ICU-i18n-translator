@@ -263,6 +263,39 @@ What happens internally:
 2. Each variant is translated independently — the `{count}` variable placeholder is protected from the API
 3. Results are cached in DB — the next call for the same pattern+locale costs zero API calls
 4. The ICU pattern is reconstructed from translated variants and formatted with `count = 5`
+5. Numbers keep the format of the language: `#` is stored as `{count, number}`, so `1000` prints as `1,000` / `1 000`
+6. Asking for the language of the message itself (`'en'` here) only registers the message and formats it — no provider is called
+
+### Plural forms of the target language
+
+Languages have different plural categories: English has `one`/`other`, Russian `one`/`few`/`many`/`other`,
+Arabic six of them. The library never invents translations, but it gives every form of the target language
+its own **slot**, so a missing form can be filled:
+
+```php
+$pattern = '{count, plural, one {# post} other {# posts}}';
+
+$translator->translateMessage($pattern, ['count' => 2], 'ru', 'en'); // '2 постов' — `few` uses the `other` variant
+
+$translates = $translator->getTranslates($group->id, 'ru');
+// '0'                  => one
+// '1'                  => other
+// '1@plural:count=few' => Translate(pattern: null, inheritedFrom: '1', needsReview: true)
+// '1@plural:count=many'=> Translate(pattern: null, inheritedFrom: '1', needsReview: true)
+
+$translator->setTranslate($group->id, '1@plural:count=few', 'ru', '{count} поста');
+
+$translator->translateMessage($pattern, ['count' => 2], 'ru', 'en'); // '2 поста'
+$translator->getFile('json', 'messages', 'ru');
+// {count, plural, one {# пост} few {# поста} other {# постов}}
+```
+
+- The forms come from CLDR rules of the target language (php-intl). Exact options (`=0`) that cover all numbers of a category make its slot unnecessary.
+- An empty slot uses the translation of the variant it would fall into (`other` here), so **nothing changes until a slot is filled** and no extra machine translations are made. This is checked by tests on several languages: with empty slots every number is formatted exactly as before.
+- `needsReview` marks the slots that still borrow a translation; `inheritedFrom` says from which key.
+- A key with several plurals looks like `5@plural:n=few@plural:p=many`; an empty one falls back to the slot without some of its parts, then to the variant.
+- `setTranslate()` accepts only keys of the message and of the language (`UnknownTranslateKeyException` otherwise).
+- No database changes: slot keys are ordinary values of `group_translates.key`.
 
 ### Translate ICU select
 
@@ -309,6 +342,34 @@ $translator->addFile('json', 'messages', $json, locale: 'en');
 // No translations are triggered yet.
 ```
 
+Uploading the file again makes the stored file **equal to the new content**: a changed message points to
+its new text, removed keys disappear, a key may turn from a message into a nested object and back.
+Messages are shared: every file (and every `translateMessage()` call) with the same text uses one group and
+its translations, so changing one file never loses translations used by another, and groups are never
+deleted automatically.
+
+### Import ready translations
+
+A file that is already translated (by people or another tool) can be imported as translations of the stored
+messages instead of replacing them:
+
+```php
+$result = $translator->addFile('json', 'messages', $russianJson, locale: 'ru', asTranslation: true);
+
+$result->imported; // ['auth.login', 'cart.items', …]
+$result->skipped;  // ['auth.old' => 'the file has no such message', …]
+```
+
+- Texts are matched by keys; the messages themselves stay unchanged and no provider is called.
+- A plural translation may have more forms than the message: `{count, plural, one {…} few {…} many {…} other {…}}`
+  for an English `one/other` message fills the `few` and `many` form slots of Russian. A form the translation
+  does not write stays marked `needsReview`.
+- A select option the translation lacks takes its `other` text.
+- Skipped, with the reason in `$result->skipped`: keys the file does not have, a message where the file has an
+  object (and back), translations selecting on other arguments than the message, unknown arguments, and
+  messages that are themselves in that language.
+- Without `asTranslation` the result lists every stored key.
+
 ### Export a translated file
 
 ```php
@@ -342,11 +403,13 @@ foreach ($groups as $group) {
 $translates = $translator->getTranslates($group->id, locale: 'fr');
 // [
 //   '0' => Translate(cases: ['plural' => ['count' => 'one']], pattern: '{count} élément'),
-//   '1' => Translate(cases: ['plural' => ['count' => null]],  pattern: null),  // missing
+//   '1' => Translate(cases: ['plural' => ['count' => ['one']]], pattern: null),  // missing
+//   …plural form slots of the language, see "Plural forms of the target language"
 // ]
 
 // Fix a missing translation manually
 $translator->setTranslate($group->id, key: '1', locale: 'fr', pattern: '{count} éléments');
+// {count} of a plural is stored as {count, number} so the number keeps the format of the language
 
 // Remove a translation (e.g., to force re-translation)
 $translator->deleteTranslateFromGroup($group->id, key: '0', locale: 'fr');
@@ -354,7 +417,7 @@ $translator->deleteTranslateFromGroup($group->id, key: '0', locale: 'fr');
 
 ### Multiple translation backends
 
-If you have multiple API keys or want a fallback chain, register several translators. The first one whose `canTranslate()` returns `true` is used:
+If you have multiple API keys or want a fallback chain, register several translators. They are tried in order among those whose `canTranslate()` returns `true`. A provider is skipped and the next one is tried when it throws, when it loses or invents an argument placeholder (the translated `{count}` must come back exactly), or when it cannot detect the source language. If every suitable provider fails, `TranslationFailedException` is thrown with the last failure as `getPrevious()`:
 
 ```php
 $translator = new Translator(
@@ -368,6 +431,51 @@ $translator = new Translator(
 
 ---
 
+### Machine and manual translations
+
+`getTranslates()` tells who made each translation: `machine: true` for providers, `false` for translations
+written with `setTranslate()` or imported with `addFile(..., asTranslation: true)` (and for the message
+itself), `null` when the slot has no own translation. Providers only fill empty slots, so they never
+overwrite a manual translation.
+
+To refresh machine translations — after switching to a better provider, say — remove them; manual ones stay
+and the removed ones are translated again when requested:
+
+```php
+$translator->deleteMachineTranslations(null, 'ru');          // every message
+$translator->deleteMachineTranslations($group->id, 'ru');    // one message
+```
+
+### Batch translation
+
+`getFile()` collects every variant of the file that is missing in the requested language and sends them
+together: one request per source language and context, each distinct text once. A provider gets the whole
+batch when it implements `BatchTranslatorInterface`:
+
+```php
+final class DeepLTranslator implements BatchTranslatorInterface
+{
+    public function translateBatch(array $patterns, string $fromLocale, string $toLocale, ?string $context = null): array
+    {
+        // one API call for all $patterns, results in the same order
+    }
+
+    // translate(), translateWithDetect(), canTranslate() as for TranslatorInterface
+}
+```
+
+Other providers receive the texts one by one. Failures are handled per text: a text that a provider spoils
+(lost placeholder, wrong number of results, exception) is asked from the next provider, the rest is kept.
+
+### Locales
+
+Locales are normalized with php-intl before use, so `EN`, `en`, `en-us`, `en_US` and `EN-us` are one language
+(`en` / `en_US`, the ICU spelling; `zh-hant-tw` becomes `zh_Hant_TW`). An empty or malformed locale throws
+`InvalidLocaleException`. Data stored before this version under other spellings (`en-US`) has to be updated
+to the ICU spelling once, e.g. `UPDATE … SET locale = 'en_US' WHERE locale = 'en-US'`.
+
+---
+
 ## Exceptions
 
 All exceptions implement `TranslatorExceptionInterface`:
@@ -376,9 +484,14 @@ All exceptions implement `TranslatorExceptionInterface`:
 |---|---|
 | `FormatNotFoundException` | Unknown file format key passed to `addFile()`/`getFile()` |
 | `FileNotFoundException` | File not found in DB when calling `getFile()` |
-| `GroupNotFoundException` | Group not found when calling `getTranslates()` |
-| `IncorrectTransferPatternException` | Invalid ICU pattern or `setTranslate()` called with a multi-variant pattern |
+| `GroupNotFoundException` | Group not found when calling `getTranslates()` or `setTranslate()` |
+| `UnknownTranslateKeyException` | `setTranslate()` called with a key that is neither a variant nor a plural form slot of the language |
+| `IncorrectTransferPatternException` | Invalid ICU pattern or argument values, or `setTranslate()` called with a multi-variant pattern |
 | `UnexpectedTranslateDirectionException` | No registered translator supports the requested locale pair |
+| `TranslationFailedException` | Every translator supporting the locale pair failed (last error in `getPrevious()`) |
+| `LostPlaceholderException` | A translator dropped or invented an argument placeholder (reported as the cause of `TranslationFailedException`) |
+| `InvalidLocaleException` | An empty or malformed locale |
+| `InvalidPaginationException` | `getGroups()`/`getFiles()` called with a page or page size below 1 |
 
 ```php
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
@@ -395,29 +508,45 @@ try {
 ## Architecture
 
 ```
-Translator
-├── TranslatorInterface[]          external API adapters (DeepL, Google, OpenAI, …)
-├── FormatterInterface[]           file format adapters (JSON, YAML, PHP array, …)
+Translator                          facade, public API (constructor and methods unchanged)
+├── Services\MessageService         translateText() / translateMessage()
+├── Services\FileService            addFile() / getFile() / file tree
+├── Services\CatalogService         getGroups() / getTranslates() / setTranslate() / delete…()
 │
-├── ReadGroupRepositoryInterface   \
-├── WriteGroupRepositoryInterface  |
-├── ReadTranslateRepositoryInterface   > implement these 7 for your storage layer
-├── WriteTranslateRepositoryInterface  |
-├── WriteGroupTranslateRepositoryInterface
-├── ReadPathRepositoryInterface    |
-└── WritePathRepositoryInterface   /
+├── Translation\TranslationMemory   stored translations of variants: reuse or translate and store
+├── Translation\VariantTranslator   one variant → providers, ICU arguments as checked placeholders
+├── Translation\ProviderChain       TranslatorInterface[] in order, with fallback, batches (BatchTranslatorInterface)
+├── Plural\LocaleVariator           plural form slots of the target language (PluralRules, SlotKey)
+├── Services\IcuMessages            parsing/formatting with translator exceptions
+├── Services\LocaleNormalizer       one spelling per locale
+│
+├── FormatterInterface[]            file format adapters (JSON, YAML, PHP array, …)
+├── TranslatorInterface[]           external API adapters (DeepL, Google, OpenAI, …)
+└── 7 repository interfaces         your storage layer
 ```
 
 Read and Write repositories are separate interfaces. This lets you point reads at a read replica and writes at a primary, or use a cache layer for reads only.
+
+Repository contracts worth knowing:
+
+- `WriteTranslateRepositoryInterface::delete()` also removes the group links of the translate and clears it as a source (a cascade / "set null" foreign key does this).
+- `ReadTranslateRepositoryInterface::groupLinksByKey()` returns the group links in a locale; a link with `source_id` is a machine translation (no schema change: the column already exists).
+- `WriteGroupRepositoryInterface::delete()` is never called by the library: groups are shared translation memory.
+
+The services are `@internal`: use them through `Translator`.
 
 ---
 
 ## Static analysis & tests
 
 ```bash
-./vendor/bin/phpstan analyse   # level: max with bleedingEdge
-./vendor/bin/phpunit
+composer check      # pint --test + phpstan (level max, strict rules) + phpunit
+composer fix        # apply code style (Laravel Pint, rules in pint.json)
+composer coverage   # coverage report (needs pcov or xdebug)
 ```
+
+Besides unit tests with mocks, `tests/PluralSlotsTest.php` runs the translator end to end on in-memory
+repositories (`tests/Support`) and checks the output with php-intl (`EquivalenceChecker` of the parser).
 
 ---
 

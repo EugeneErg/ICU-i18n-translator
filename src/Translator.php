@@ -4,17 +4,13 @@ declare(strict_types=1);
 
 namespace EugeneErg\IcuI18nTranslator;
 
-use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
-use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Translate as TranslateView;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
-use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
-use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
-use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
-use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
-use EugeneErg\IcuI18nTranslator\Exceptions\UnexpectedTranslateDirectionException;
+use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
@@ -22,59 +18,104 @@ use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Services\CatalogService;
+use EugeneErg\IcuI18nTranslator\Services\FileService;
+use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
+use EugeneErg\IcuI18nTranslator\Services\LocaleNormalizer;
+use EugeneErg\IcuI18nTranslator\Services\MessageService;
+use EugeneErg\IcuI18nTranslator\Translation\ProviderChain;
+use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
+use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
+use EugeneErg\IcuI18nTranslator\Translation\VariantTranslator;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterface;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeMergeInterface;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\ICUMessageFormatParser\Parser;
-use MessageFormatter;
 
-use function count;
-
+/**
+ * Entry point of the library: wires the services together over your repositories,
+ * translation providers and file formatters.
+ *
+ * - {@see MessageService}: translating and formatting messages
+ * - {@see FileService}: localization files
+ * - {@see CatalogService}: browsing and editing stored translations
+ */
 readonly class Translator
 {
-    /**
-     * @param TranslatorInterface[] $translators
-     * @param FormatterInterface[] $formatters
-     */
-    public function __construct(
-        private ReadGroupRepositoryInterface $readGroupRepository,
-        private WriteGroupRepositoryInterface $writeGroupRepository,
-        private ReadTranslateRepositoryInterface $readTranslateRepository,
-        private WriteTranslateRepositoryInterface $writeTranslateRepository,
-        private WriteGroupTranslateRepositoryInterface $writeGroupTranslateRepository,
-        private ReadPathRepositoryInterface $readPathRepository,
-        private WritePathRepositoryInterface $writePathRepository,
-        private Parser $parser,
-        private array $translators,
-        private array $formatters,
-    ) {
-    }
+    private MessageService $messages;
+
+    private FileService $files;
+
+    private CatalogService $catalog;
+
+    private LocaleNormalizer $locales;
 
     /**
-     * @description переводит пользовательский текст
-     *
-     * @throws TranslatorExceptionInterface
+     * @param TranslatorInterface[] $translators providers, tried in order
+     * @param FormatterInterface[] $formatters file formats by name
      */
-    public function translateText(
-        string $text,
-        string $toLocale,
-        string|null $fromLocale = null,
-        string|null $context = null,
-    ): string {
-        return $this->translateMessage(
-            pattern: $this->parser->quote($text),
-            values: [],
-            toLocale: $toLocale,
-            fromLocale: $fromLocale,
-            context: $context,
+    public function __construct(
+        ReadGroupRepositoryInterface $readGroupRepository,
+        WriteGroupRepositoryInterface $writeGroupRepository,
+        ReadTranslateRepositoryInterface $readTranslateRepository,
+        WriteTranslateRepositoryInterface $writeTranslateRepository,
+        WriteGroupTranslateRepositoryInterface $writeGroupTranslateRepository,
+        ReadPathRepositoryInterface $readPathRepository,
+        WritePathRepositoryInterface $writePathRepository,
+        Parser $parser,
+        array $translators,
+        array $formatters,
+        LocaleVariator $localeVariator = new LocaleVariator(),
+    ) {
+        $this->locales = new LocaleNormalizer();
+        $icu = new IcuMessages($parser);
+        $variantTranslator = new VariantTranslator(new ProviderChain($translators), $icu);
+        $memory = new TranslationMemory($readTranslateRepository, $writeTranslateRepository, $writeGroupTranslateRepository, $variantTranslator);
+
+        $this->messages = new MessageService(
+            $readGroupRepository,
+            $writeGroupRepository,
+            $readTranslateRepository,
+            $memory,
+            $variantTranslator,
+            $icu,
+            $localeVariator,
+        );
+        $this->files = new FileService(
+            $readPathRepository,
+            $writePathRepository,
+            $readGroupRepository,
+            $writeGroupRepository,
+            $readTranslateRepository,
+            $memory,
+            $icu,
+            $localeVariator,
+            new TranslatedMessageMapper($parser, $localeVariator),
+            $formatters,
+        );
+        $this->catalog = new CatalogService(
+            $readGroupRepository,
+            $readTranslateRepository,
+            $writeTranslateRepository,
+            $writeGroupTranslateRepository,
+            $icu,
+            $localeVariator,
         );
     }
 
     /**
+     * Translates plain text (braces and apostrophes are literal).
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function translateText(string $text, string $toLocale, string|null $fromLocale = null, string|null $context = null): string
+    {
+        return $this->messages->translateText($text, $this->locales->normalize($toLocale), $this->locales->normalizeNullable($fromLocale), $context);
+    }
+
+    /**
+     * Formats an ICU message in $toLocale, translating the needed variant if it is not stored yet.
+     *
      * @param array<string, scalar> $values
      *
      * @throws TranslatorExceptionInterface
@@ -86,94 +127,32 @@ readonly class Translator
         string|null $fromLocale = null,
         string|null $context = null,
     ): string {
-        $types = $this->parser->parse($pattern);
-        $cases = $this->parser->typesToCases($types);
-        $key = $this->messageFormat(locale: $toLocale, pattern: (string) $cases->variator, values: $values);
-        $groupOriginalPattern = (string) $types;
-        $groupPattern = (string) $cases->variator;
-        $group = $this->readGroupRepository->findByPattern(originalPattern: $groupOriginalPattern, context: $context, locale: $fromLocale);
-        // если группа найдена, а исходный язык не задан, берем из группы
-        $fromLocale ??= $group->locale ?? null;
-        $variant = $cases->types[$key];
-        $variantPattern = (string) $variant;
-
-        // если исходный язык неизвестен, значит и группа не найдена
-        if ($fromLocale === null) {
-            $sourceTranslate = $this->readTranslateRepository->find(pattern: $variantPattern);
-
-            if ($sourceTranslate === null) {
-                // если в базе нет такой строки, значит исходный язык можем узнать только из внешних сервисов. Там и переведем
-                return $this->translateMessageWithoutOriginalLanguage(
-                    originalPattern: $groupOriginalPattern,
-                    groupPattern: $groupPattern,
-                    context: $context,
-                    variant: $variant,
-                    variantPattern: $variantPattern,
-                    values: $values,
-                    toLocale: $toLocale,
-                    key: $key,
-                );
-            }
-
-            // если в базе есть такая строка, берем из неё исходный язык
-            $fromLocale = $sourceTranslate->locale;
-            $originalGroupTranslateIsEmpty = true;
-        } elseif ($group !== null) {
-            // если исходный язык задан и есть группа, то возможно есть и перевод
-            $result = $this->readTranslateRepository->findByGroup(groupId: $group->id, key: $key, locale: $toLocale);
-
-            if ($result !== null) {
-                // если перевод есть, возвращаем его
-                return $this->messageFormat(locale: $toLocale, pattern: $result->pattern, values: $values);
-            }
-
-            $sourceTranslate = $this->readTranslateRepository->findByGroup(groupId: $group->id, key: $key, locale: $fromLocale);
-            $originalGroupTranslateIsEmpty = $sourceTranslate === null;
-        } else {
-            $originalGroupTranslateIsEmpty = true;
-        }
-
-        $group ??= $this->writeGroupRepository->create(
-            originalPattern: $groupOriginalPattern,
-            pattern: $groupPattern,
-            context: $context,
-            locale: $fromLocale,
+        return $this->messages->translateMessage(
+            $pattern,
+            $values,
+            $this->locales->normalize($toLocale),
+            $this->locales->normalizeNullable($fromLocale),
+            $context,
         );
-        $sourceTranslate ??= $this->readTranslateRepository->find(pattern: $variantPattern, locale: $fromLocale)
-            ?? $this->writeTranslateRepository->create(pattern: $variantPattern, locale: $fromLocale);
-
-        if ($originalGroupTranslateIsEmpty) {
-            $this->writeGroupTranslateRepository->create(
-                groupId: $group->id,
-                translateId: $sourceTranslate->id,
-                key: $key,
-            );
-        }
-
-        $translate = $this->translate(
-            variant: $variant,
-            fromLocale: $fromLocale,
-            toLocale: $toLocale,
-            key: $key,
-            context: $context,
-            groupId: $group->id,
-            sourceId: $sourceTranslate->id,
-        );
-
-        return $this->messageFormat($toLocale, $translate->pattern, $values);
     }
 
     /**
+     * By default the stored file becomes equal to $content (messages in $locale).
+     * With $asTranslation the content is a translation of the stored file into $locale:
+     * its texts become translations of the messages under the same keys (plural forms
+     * of the language included) and the messages stay unchanged.
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function addFile(string $format, string $name, string $content, string $locale, string|null $context = null): void
-    {
-        if (!isset($this->formatters[$format])) {
-            throw new FormatNotFoundException();
-        }
-
-        $file = $this->formatters[$format]->parse($content);
-        $this->saveFile($file, $name, $locale, $context);
+    public function addFile(
+        string $format,
+        string $name,
+        string $content,
+        string $locale,
+        string|null $context = null,
+        bool $asTranslation = false,
+    ): ImportResult {
+        return $this->files->addFile($format, $name, $content, $this->locales->normalize($locale), $context, $asTranslation);
     }
 
     /**
@@ -181,53 +160,27 @@ readonly class Translator
      */
     public function getFile(string $format, string $name, string $locale): string
     {
-        if (!isset($this->formatters[$format])) {
-            throw new FormatNotFoundException();
-        }
-
-        $file = $this->loadFile($name, $locale);
-
-        if ($file === null) {
-            throw new FileNotFoundException();
-        }
-
-        return $this->formatters[$format]->format($file);
+        return $this->files->getFile($format, $name, $this->locales->normalize($locale));
     }
 
     /**
      * @return Group[]
+     *
+     * @throws TranslatorExceptionInterface
      */
     public function getGroups(int $pageSize, int $page = 1): array
     {
-        return $this->readGroupRepository->list(($page - 1) * $pageSize, $pageSize);
+        return $this->catalog->getGroups($pageSize, $page);
     }
 
     /**
-     * @return array<string, DataTransferObjects\Translate>
+     * @return array<array-key, TranslateView> slot key => translate (numeric keys become int)
      *
      * @throws TranslatorExceptionInterface
      */
     public function getTranslates(GroupId $groupId, string $locale): array
     {
-        $group = $this->readGroupRepository->find($groupId);
-
-        if ($group === null) {
-            throw new GroupNotFoundException();
-        }
-
-        $translates = $this->readTranslateRepository->groupListByKey($groupId, $locale);
-        $types = $this->parser->parse($group->originalPattern);
-        $variants = $types->getAllVariants();
-        $result = [];
-
-        foreach ($variants as $key => $variant) {
-            $result[(string) $key] = new DataTransferObjects\Translate(
-                cases: $variant->cases,
-                pattern: $translates[$key]->pattern ?? null,
-            );
-        }
-
-        return $result;
+        return $this->catalog->getTranslates($groupId, $this->locales->normalize($locale));
     }
 
     /**
@@ -235,43 +188,49 @@ readonly class Translator
      */
     public function setTranslate(GroupId $groupId, string $key, string $locale, string $pattern): Translate
     {
-        $types = $this->parser->parse($pattern);
-        $cases = $this->parser->typesToCases($types);
-
-        if (count($cases->types) !== 1) {
-            throw new IncorrectTransferPatternException();
-        }
-
-        $pattern = (string) $cases->types[0];
-        $newGroupTranslate = $this->readTranslateRepository->find($pattern, $locale)
-            ?? $this->writeTranslateRepository->create($pattern, $locale);
-        $this->writeGroupTranslateRepository->deleteByGroupId($groupId, $key, $locale);
-        $this->writeGroupTranslateRepository->create($groupId, $newGroupTranslate->id, $key);
-
-        return $newGroupTranslate;
+        return $this->catalog->setTranslate($groupId, $key, $this->locales->normalize($locale), $pattern);
     }
 
+    /**
+     * @throws TranslatorExceptionInterface
+     */
     public function deleteTranslateFromGroup(GroupId $groupId, string $key, string $locale): void
     {
-        $this->writeGroupTranslateRepository->deleteByGroupId($groupId, $key, $locale);
+        $this->catalog->deleteTranslateFromGroup($groupId, $key, $this->locales->normalize($locale));
+    }
+
+    /**
+     * Removes machine translations into $locale of one group, or of every group when
+     * $groupId is null; translations written or imported by people stay. The removed
+     * ones are translated again when requested.
+     *
+     * @return int number of removed translations
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function deleteMachineTranslations(GroupId|null $groupId, string $locale): int
+    {
+        return $this->catalog->deleteMachineTranslations($groupId, $this->locales->normalize($locale));
     }
 
     public function deleteTranslate(TranslateId $translateId): void
     {
-        $this->writeTranslateRepository->delete($translateId);
+        $this->catalog->deleteTranslate($translateId);
     }
 
     public function findFile(string $fileName): Path|null
     {
-        return $this->readPathRepository->findRoot($fileName);
+        return $this->files->findFile($fileName);
     }
 
     /**
      * @return Path[]
+     *
+     * @throws TranslatorExceptionInterface
      */
     public function getFiles(int $pageSize, int $page = 1): array
     {
-        return $this->readPathRepository->listRoot(offset: ($page - 1) * $pageSize, limit: $pageSize);
+        return $this->files->getFiles($pageSize, $page);
     }
 
     /**
@@ -279,375 +238,21 @@ readonly class Translator
      */
     public function getFileBranch(PathId $parentId): array
     {
-        return $this->readPathRepository->listByParentId($parentId);
+        return $this->files->getFileBranch($parentId);
     }
 
     public function createEmptyFile(string $fileName): PathId
     {
-        return $this->writePathRepository->create($fileName)->id;
+        return $this->files->createEmptyFile($fileName);
     }
 
     public function addFilePath(PathId $parentId, string $value): PathId
     {
-        return $this->writePathRepository->create($value, $parentId)->id;
+        return $this->files->addFilePath($parentId, $value);
     }
 
     public function deleteFileBranch(PathId $pathId): void
     {
-        $path = $this->readPathRepository->findById($pathId);
-
-        if ($path === null) {
-            return;
-        }
-
-        $this->deletePath($path);
-    }
-
-    private function deletePath(Path $path): void
-    {
-        $children = $this->readPathRepository->listByParentId($path->id);
-
-        foreach ($children as $child) {
-            $this->deletePath($child);
-        }
-
-        $this->writePathRepository->delete($path->id);
-    }
-
-    /**
-     * @param array<string, scalar> $values
-     *
-     * @throws TranslatorExceptionInterface
-     */
-    private function messageFormat(string $locale, string $pattern, array $values): string
-    {
-        $messageFormater = MessageFormatter::create(locale: $locale, pattern: $pattern);
-        $result = $messageFormater->format(values: $values);
-
-        if ($result === false) {
-            throw new IncorrectTransferPatternException(message: $messageFormater->getErrorMessage(), code: $messageFormater->getErrorCode());
-        }
-
-        return $result;
-    }
-
-    /**
-     * @param array<string, scalar> $values
-     *
-     * @throws TranslatorExceptionInterface
-     */
-    private function translateMessageWithoutOriginalLanguage(
-        string $originalPattern,
-        string $groupPattern,
-        string|null $context,
-        Types $variant,
-        string $variantPattern,
-        array $values,
-        string $toLocale,
-        string $key,
-    ): string {
-        foreach ($this->translators as $translator) {
-            if (!$translator->canTranslate($toLocale)) {
-                continue;
-            }
-
-            $translatedVariant = $this->prepare($variant, static function (array $pattern) use (
-                $translator,
-                &$fromLocale,
-                $context,
-                $toLocale,
-            ) {
-                $result = $translator->translateWithDetect(
-                    pattern: $pattern,
-                    toLocale: $toLocale,
-                    context: $context,
-                );
-                $fromLocale = $result->locale;
-
-                return $result->pattern;
-            });
-
-            /** @var string $fromLocale */
-            $group = $this->writeGroupRepository->create(
-                originalPattern: $originalPattern,
-                pattern: $groupPattern,
-                context: $context,
-                locale: $fromLocale,
-            );
-            $sourceTranslate = $this->writeTranslateRepository->create(pattern: $variantPattern, locale: $fromLocale);
-            $translatedVariantPattern = (string) $translatedVariant;
-            $translate = $this->readTranslateRepository->find(pattern: $translatedVariantPattern, locale: $toLocale)
-                ?? $this->writeTranslateRepository->create(
-                    pattern: $translatedVariantPattern,
-                    locale: $toLocale,
-                );
-            $this->writeGroupTranslateRepository->create(
-                groupId: $group->id,
-                translateId: $translate->id,
-                key: $key,
-                sourceId: $sourceTranslate->id,
-            );
-
-            return $this->messageFormat($toLocale, $translatedVariantPattern, $values);
-        }
-
-        throw new UnexpectedTranslateDirectionException();
-    }
-
-    /**
-     * @throws TranslatorExceptionInterface
-     */
-    private function translate(
-        Types $variant,
-        string $fromLocale,
-        string $toLocale,
-        string $key,
-        string|null $context,
-        GroupId $groupId,
-        TranslateId $sourceId,
-    ): Translate {
-        foreach ($this->translators as $translator) {
-            if (!$translator->canTranslate($toLocale, $fromLocale)) {
-                continue;
-            }
-
-            $translatedVariant = $this->prepare($variant, static fn (array $pattern) => $translator->translate(
-                pattern: $pattern,
-                fromLocale: $fromLocale,
-                toLocale: $toLocale,
-                context: $context,
-            ));
-            $translatedVariantPattern = (string) $translatedVariant;
-            $result = $this->readTranslateRepository->find(pattern: $translatedVariantPattern, locale: $toLocale)
-                ?? $this->writeTranslateRepository->create(
-                    pattern: $translatedVariantPattern,
-                    locale: $toLocale,
-                );
-            $this->writeGroupTranslateRepository->create(
-                groupId: $groupId,
-                translateId: $result->id,
-                key: $key,
-                sourceId: $sourceId,
-            );
-
-            return $result;
-        }
-
-        throw new UnexpectedTranslateDirectionException();
-    }
-
-    /**
-     * @param callable(array<string|Variable> $patterns): array<string|Variable> $translate
-     *
-     * @throws TranslatorExceptionInterface
-     */
-    private function prepare(Types $types, callable $translate): Types
-    {
-        $stringAndVariables = [];
-        $text = '';
-
-        /** @var ICUTypeInterface[] $variableTypes */
-        $variableTypes = [];
-        $i = 0;
-
-        foreach ($types->types as $type) {
-            if ($type instanceof ICUTypeMergeInterface) {
-                $text .= $this->messageFormat('EN', (string) $type, []);
-            } else {
-                if ($text !== '') {
-                    $stringAndVariables[] = $text;
-                    $text = '';
-                }
-
-                $stringAndVariables[] = new Variable($i);
-                $variableTypes[$i] = $type;
-                ++$i;
-            }
-        }
-
-        if ($text !== '') {
-            $stringAndVariables[] = $text;
-        }
-
-        $stringAndVariables = $translate($stringAndVariables);
-
-        /** @var ICUTypeInterface[] $result */
-        $result = [];
-
-        foreach ($stringAndVariables as $item) {
-            if ($item instanceof Variable) {
-                $result[] = $variableTypes[$item->value];
-            } else {
-                array_push($result, ...$this->parser->parse($this->parser->quote($item))->types);
-            }
-        }
-
-        return new Types($result);
-    }
-
-    private function saveFile(
-        FilePathContainer $file,
-        string $name,
-        string $locale,
-        string|null $context,
-        PathId|null $parentId = null,
-    ): void {
-        $path = $parentId === null
-            ? $this->readPathRepository->findRoot($name)
-            : $this->readPathRepository->findChild($name, $parentId);
-        $path ??= $this->writePathRepository->create(
-            value: $name,
-            parentId: $parentId,
-        );
-
-        foreach ($file->children as $value => $child) {
-            if ($child instanceof FilePathContainer) {
-                $this->saveFile($child, (string) $value, $locale, $context, $path->id);
-            } elseif ($child instanceof Types) {
-                $this->saveGroup($child, (string) $value, $locale, $context, $path->id);
-            } else {
-                $this->saveGroup($this->parser->parse($this->parser->quote($child)), (string) $value, $locale, $context, $path->id);
-            }
-        }
-    }
-
-    /**
-     * @throws TranslatorExceptionInterface
-     */
-    private function loadFile(string $name, string $locale): FilePathContainer|null
-    {
-        $path = $this->readPathRepository->findRoot($name);
-
-        return $path === null ? null : $this->makeChildren($path->id, $locale);
-    }
-
-    /**
-     * @throws TranslatorExceptionInterface
-     */
-    private function loadPath(Path $path, string $locale): Types|FilePathContainer
-    {
-        if ($path->groupId === null) {
-            return $this->makeChildren($path->id, $locale);
-        }
-
-        $group = $this->readGroupRepository->find($path->groupId);
-
-        if ($group === null) {
-            throw new GroupNotFoundException();
-        }
-
-        $types = $this->parser->parse($group->originalPattern);
-
-        if ($group->locale === $locale) {
-            return $types;
-        }
-
-        $cases = $this->parser->typesToCases($types);
-        $result = $this->readTranslateRepository->groupListByKey($group->id, $locale);
-        $needKeys = array_diff(array_keys($cases->types), array_keys($result));
-        $sources = $needKeys === []
-            ? []
-            : $this->readTranslateRepository->keysListByKey($group->id, $group->locale, $needKeys);
-
-        foreach ($cases->types as $key => $variant) {
-            if (!isset($result[$key])) {
-                if (isset($sources[$key])) {
-                    $source = $sources[$key];
-                } else {
-                    $stringVariant = (string) $variant;
-                    $source = $this->readTranslateRepository->find($stringVariant, $group->locale)
-                        ?? $this->writeTranslateRepository->create($stringVariant, $group->locale);
-                    $this->writeGroupTranslateRepository->create($group->id, $source->id, $key);
-                }
-
-                $result[$key] = $this->translate(
-                    variant: $variant,
-                    fromLocale: $group->locale,
-                    toLocale: $locale,
-                    key: (string) $key,
-                    context: $group->context,
-                    groupId: $group->id,
-                    sourceId: $source->id,
-                );
-            }
-        }
-
-        $translateVariants = [];
-
-        foreach ($result as $key => $translate) {
-            $translateVariants[$key] = $this->parser->parse($translate->pattern);
-        }
-
-        return $this->parser->casesToTypes(new Cases(
-            types: $translateVariants,
-            variator: $cases->variator,
-        ));
-    }
-
-    /**
-     * @throws TranslatorExceptionInterface
-     */
-    private function makeChildren(PathId $pathId, string $locale): FilePathContainer
-    {
-        $children = [];
-        $paths = $this->readPathRepository->listByParentId($pathId);
-
-        foreach ($paths as $path) {
-            $children[$path->value] = $this->loadPath($path, $locale);
-        }
-
-        return new FilePathContainer(children: $children);
-    }
-
-    private function saveGroup(Types $pattern, string $name, string $locale, string|null $context, PathId $parentId): void
-    {
-        $path = $this->readPathRepository->findChild($name, $parentId);
-
-        if ($path !== null && $path->groupId === null) {
-            $this->deleteBranch($path->id);
-            $path = null;
-        }
-
-        if ($path === null) {
-            $patternString = (string) $pattern;
-            $group = $this->readGroupRepository->findByPattern(originalPattern: $patternString, context: $context, locale: $locale);
-
-            if ($group === null) {
-                $cases = $this->parser->typesToCases($pattern);
-                $groupPattern = (string) $cases->variator;
-                $group = $this->writeGroupRepository->create(
-                    originalPattern: $patternString,
-                    pattern: $groupPattern,
-                    context: $context,
-                    locale: $locale,
-                );
-            }
-
-            $this->writePathRepository->create(
-                value: $name,
-                parentId: $parentId,
-                groupId: $group->id,
-            );
-        }
-    }
-
-    private function deleteBranch(PathId $parentId): void
-    {
-        $children = $this->readPathRepository->listByParentId($parentId);
-
-        foreach ($children as $child) {
-            if ($child->groupId !== null) {
-                $this->deleteGroup($child->groupId);
-            }
-
-            $this->deleteBranch($child->id);
-            $this->writePathRepository->delete($child->id);
-        }
-    }
-
-    private function deleteGroup(GroupId $groupId): void
-    {
-        $this->writeGroupTranslateRepository->deleteByGroupId($groupId);
-        $this->writeGroupRepository->delete($groupId);
+        $this->files->deleteFileBranch($pathId);
     }
 }
