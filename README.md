@@ -263,6 +263,7 @@ What happens internally:
 2. Each variant is translated independently — the `{count}` variable placeholder is protected from the API
 3. Results are cached in DB — the next call for the same pattern+locale costs zero API calls
 4. The ICU pattern is reconstructed from translated variants and formatted with `count = 5`
+5. Asking for the language of the message itself (`'en'` here) only registers the message and formats it — no provider is called
 
 ### Plural forms of the target language
 
@@ -340,6 +341,12 @@ $translator->addFile('json', 'messages', $json, locale: 'en');
 // No translations are triggered yet.
 ```
 
+Uploading the file again makes the stored file **equal to the new content**: a changed message points to
+its new text, removed keys disappear, a key may turn from a message into a nested object and back.
+Messages are shared: every file (and every `translateMessage()` call) with the same text uses one group and
+its translations, so changing one file never loses translations used by another, and groups are never
+deleted automatically.
+
 ### Export a translated file
 
 ```php
@@ -386,7 +393,7 @@ $translator->deleteTranslateFromGroup($group->id, key: '0', locale: 'fr');
 
 ### Multiple translation backends
 
-If you have multiple API keys or want a fallback chain, register several translators. The first one whose `canTranslate()` returns `true` is used:
+If you have multiple API keys or want a fallback chain, register several translators. They are tried in order among those whose `canTranslate()` returns `true`. A provider is skipped and the next one is tried when it throws, when it loses or invents an argument placeholder (the translated `{count}` must come back exactly), or when it cannot detect the source language. If every suitable provider fails, `TranslationFailedException` is thrown with the last failure as `getPrevious()`:
 
 ```php
 $translator = new Translator(
@@ -410,8 +417,11 @@ All exceptions implement `TranslatorExceptionInterface`:
 | `FileNotFoundException` | File not found in DB when calling `getFile()` |
 | `GroupNotFoundException` | Group not found when calling `getTranslates()` or `setTranslate()` |
 | `UnknownTranslateKeyException` | `setTranslate()` called with a key that is neither a variant nor a plural form slot of the language |
-| `IncorrectTransferPatternException` | Invalid ICU pattern or `setTranslate()` called with a multi-variant pattern |
+| `IncorrectTransferPatternException` | Invalid ICU pattern or argument values, or `setTranslate()` called with a multi-variant pattern |
 | `UnexpectedTranslateDirectionException` | No registered translator supports the requested locale pair |
+| `TranslationFailedException` | Every translator supporting the locale pair failed (last error in `getPrevious()`) |
+| `LostPlaceholderException` | A translator dropped or invented an argument placeholder (reported as the cause of `TranslationFailedException`) |
+| `InvalidPaginationException` | `getGroups()`/`getFiles()` called with a page or page size below 1 |
 
 ```php
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
@@ -428,21 +438,30 @@ try {
 ## Architecture
 
 ```
-Translator
-├── TranslatorInterface[]          external API adapters (DeepL, Google, OpenAI, …)
-├── Plural\LocaleVariator          plural form slots of the target language (Plural\PluralRules, Plural\SlotKey)
-├── FormatterInterface[]           file format adapters (JSON, YAML, PHP array, …)
+Translator                          facade, public API (constructor and methods unchanged)
+├── Services\MessageService         translateText() / translateMessage()
+├── Services\FileService            addFile() / getFile() / file tree
+├── Services\CatalogService         getGroups() / getTranslates() / setTranslate() / delete…()
 │
-├── ReadGroupRepositoryInterface   \
-├── WriteGroupRepositoryInterface  |
-├── ReadTranslateRepositoryInterface   > implement these 7 for your storage layer
-├── WriteTranslateRepositoryInterface  |
-├── WriteGroupTranslateRepositoryInterface
-├── ReadPathRepositoryInterface    |
-└── WritePathRepositoryInterface   /
+├── Translation\TranslationMemory   stored translations of variants: reuse or translate and store
+├── Translation\VariantTranslator   one variant → providers, ICU arguments as checked placeholders
+├── Translation\ProviderChain       TranslatorInterface[] in order, with fallback
+├── Plural\LocaleVariator           plural form slots of the target language (PluralRules, SlotKey)
+├── Services\IcuMessages            parsing/formatting with translator exceptions
+│
+├── FormatterInterface[]            file format adapters (JSON, YAML, PHP array, …)
+├── TranslatorInterface[]           external API adapters (DeepL, Google, OpenAI, …)
+└── 7 repository interfaces         your storage layer
 ```
 
 Read and Write repositories are separate interfaces. This lets you point reads at a read replica and writes at a primary, or use a cache layer for reads only.
+
+Repository contracts worth knowing:
+
+- `WriteTranslateRepositoryInterface::delete()` also removes the group links of the translate and clears it as a source (a cascade / "set null" foreign key does this).
+- `WriteGroupRepositoryInterface::delete()` is never called by the library: groups are shared translation memory.
+
+The services are `@internal`: use them through `Translator`.
 
 ---
 

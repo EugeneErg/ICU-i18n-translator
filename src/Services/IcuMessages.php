@@ -1,0 +1,74 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\IcuI18nTranslator\Services;
+
+use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
+use EugeneErg\ICUMessageFormatParser\Exceptions\ExceptionInterface as ParserException;
+use EugeneErg\ICUMessageFormatParser\Parser;
+use MessageFormatter;
+use Throwable;
+
+/**
+ * ICU operations used by the translator, with errors turned into translator exceptions.
+ *
+ * @internal
+ */
+final readonly class IcuMessages
+{
+    public function __construct(public Parser $parser)
+    {
+    }
+
+    /**
+     * @throws IncorrectTransferPatternException
+     */
+    public function parse(string $pattern): Types
+    {
+        try {
+            return $this->parser->parse($pattern);
+        } catch (ParserException $exception) {
+            throw new IncorrectTransferPatternException($exception->getMessage(), 0, $exception);
+        }
+    }
+
+    public function quote(string $text): string
+    {
+        return $this->parser->quote($text);
+    }
+
+    public function cases(Types $types): Cases
+    {
+        return $this->parser->typesToCases($types);
+    }
+
+    public function assemble(Cases $cases): Types
+    {
+        return $this->parser->casesToTypes($cases);
+    }
+
+    /**
+     * @param array<string, scalar> $values
+     *
+     * @throws IncorrectTransferPatternException
+     */
+    public function format(string $locale, string $pattern, array $values): string
+    {
+        try {
+            $formatter = new MessageFormatter($locale, $pattern);
+        } catch (Throwable $exception) {
+            throw new IncorrectTransferPatternException($exception->getMessage(), (int) $exception->getCode(), $exception);
+        }
+
+        $result = $formatter->format($values);
+
+        if ($result === false) {
+            throw new IncorrectTransferPatternException($formatter->getErrorMessage(), $formatter->getErrorCode());
+        }
+
+        return $result;
+    }
+}

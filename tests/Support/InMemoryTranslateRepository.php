@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
@@ -62,5 +63,17 @@ final readonly class InMemoryTranslateRepository implements ReadTranslateReposit
     public function delete(TranslateId $translateId): void
     {
         unset($this->store->translates[$translateId->value]);
+        // contract: links to a deleted translate disappear, links using it as a source keep no source
+        $links = [];
+
+        foreach ($this->store->groupTranslates as $link) {
+            if ($link->translateId->value !== $translateId->value) {
+                $links[] = $link->sourceId?->value === $translateId->value
+                    ? new GroupTranslate($link->groupId, $link->translateId, $link->key, null)
+                    : $link;
+            }
+        }
+
+        $this->store->groupTranslates = $links;
     }
 }

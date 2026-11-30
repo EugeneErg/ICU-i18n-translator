@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use EugeneErg\IcuI18nTranslator\Translator;
+use EugeneErg\IcuI18nTranslator\TranslatorInterface;
 use EugeneErg\ICUMessageFormatParser\Parser;
 
 /**
@@ -18,8 +19,9 @@ final readonly class TranslatorFactory
 
     /**
      * @param array<string, string> $dictionary
+     * @param TranslatorInterface[] $providers tried before the dictionary
      */
-    public function __construct(array $dictionary, public InMemoryStore $store = new InMemoryStore())
+    public function __construct(array $dictionary, public InMemoryStore $store = new InMemoryStore(), array $providers = [])
     {
         $this->machine = new DictionaryTranslator($dictionary);
         $groups = new InMemoryGroupRepository($store);
@@ -35,7 +37,7 @@ final readonly class TranslatorFactory
             readPathRepository: $paths,
             writePathRepository: $paths,
             parser: new Parser(),
-            translators: [$this->machine],
+            translators: [...$providers, $this->machine],
             formatters: ['json' => new IcuJsonFormatter()],
         );
     }

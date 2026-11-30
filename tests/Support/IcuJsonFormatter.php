@@ -8,11 +8,14 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\ICUMessageFormatParser\Parser;
 
+use function is_array;
+use function is_string;
+
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_UNICODE;
 
 /**
- * Flat JSON file: message name => ICU message.
+ * JSON file: nested objects of message name => ICU message.
  */
 final readonly class IcuJsonFormatter implements FormatterInterface
 {
@@ -22,20 +25,44 @@ final readonly class IcuJsonFormatter implements FormatterInterface
 
     public function format(FilePathContainer $file): string
     {
-        $messages = [];
-
-        foreach ($file->children as $name => $child) {
-            $messages[$name] = $child instanceof FilePathContainer ? $this->format($child) : (string) $child;
-        }
-
-        return (string) json_encode($messages, JSON_UNESCAPED_UNICODE);
+        return (string) json_encode($this->tree($file), JSON_UNESCAPED_UNICODE);
     }
 
     public function parse(string $content): FilePathContainer
     {
-        /** @var array<string, string> $messages */
+        /** @var array<array-key, mixed> $messages */
         $messages = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
 
-        return new FilePathContainer(array_map($this->parser->parse(...), $messages));
+        return $this->container($messages);
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private function tree(FilePathContainer $file): array
+    {
+        $result = [];
+
+        foreach ($file->children as $name => $child) {
+            $result[$name] = $child instanceof FilePathContainer ? $this->tree($child) : (string) $child;
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<array-key, mixed> $messages
+     */
+    private function container(array $messages): FilePathContainer
+    {
+        $children = [];
+
+        foreach ($messages as $name => $value) {
+            $children[$name] = is_array($value)
+                ? $this->container($value)
+                : $this->parser->parse(is_string($value) ? $value : '');
+        }
+
+        return new FilePathContainer($children);
     }
 }
