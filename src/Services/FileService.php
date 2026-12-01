@@ -10,6 +10,7 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
+use EugeneErg\IcuI18nTranslator\Exceptions\FormatCannotMergeException;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\InvalidPaginationException;
@@ -18,6 +19,7 @@ use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnsupportedLanguagesException;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
+use EugeneErg\IcuI18nTranslator\MergingFormatterInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
@@ -33,6 +35,7 @@ use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 
 use function count;
+use function in_array;
 use function is_string;
 
 /**
@@ -91,16 +94,22 @@ final readonly class FileService
      * same keys; the messages stay unchanged. A file that also holds its source language
      * (XLIFF, PO) contributes only its translations.
      *
+     * @param list<string> $only normalized; the languages to take, every language of the file when empty
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function importTranslations(string $format, string $name, string $content, string $locale): ImportResult
+    public function importTranslations(string $format, string $name, string $content, string $locale, array $only = []): ImportResult
     {
         $file = $this->formatter($format)->parse($content, $locale);
         $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
         $result = new ImportResult();
 
         foreach (count($file->trees) > 1 ? $file->translations() : $file->trees as $target => $tree) {
-            $result = $result->merge($this->importBranch($tree, $root->id, '', $this->locales->normalize($target)));
+            $target = $this->locales->normalize($target);
+
+            if ($only === [] || in_array($target, $only, true)) {
+                $result = $result->merge($this->importBranch($tree, $root->id, '', $target));
+            }
         }
 
         return $result;
@@ -115,29 +124,33 @@ final readonly class FileService
     public function getFile(string $format, string $name, array $locales): string
     {
         $formatter = $this->formatter($format);
-        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
-        $locales = array_values(array_unique($locales));
-        $languages = $formatter->languages();
 
-        if ($languages !== FileLanguages::All && count($locales) !== 1) {
-            throw new UnsupportedLanguagesException($languages, $locales);
+        return $formatter->format($this->translationFile($formatter, $name, $locales));
+    }
+
+    /**
+     * $base, the file as it is now, with the stored texts written into it.
+     *
+     * @param list<string> $locales normalized; when empty, the languages $base holds (not for a format of one language)
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function updateFile(string $format, string $name, string $base, array $locales): string
+    {
+        $formatter = $this->formatter($format);
+
+        if (!$formatter instanceof MergingFormatterInterface) {
+            throw new FormatCannotMergeException($format);
         }
 
-        $sourceLocale = $this->sourceLocale($root->id) ?? $locales[0] ?? throw new UnsupportedLanguagesException($languages, $locales);
-        $wanted = $languages === FileLanguages::One ? $locales : array_values(array_unique([$sourceLocale, ...$locales]));
-        $trees = [];
-
-        foreach ($wanted as $locale) {
-            if ($locale !== $sourceLocale) {
-                $items = [];
-                $this->collectVariants($root->id, $locale, $items);
-                $this->memory->translateMissing($items, $locale);
-            }
-
-            $trees[$locale] = $this->loadBranch($root->id, $locale);
+        // a file of several languages says which it holds; one of a single language does not
+        if ($locales === [] && $formatter->languages() !== FileLanguages::One) {
+            $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+            $current = $formatter->parse($base, $this->sourceLocale($root->id) ?? '');
+            $locales = array_map($this->locales->normalize(...), $current->targetLocales());
         }
 
-        return $formatter->format(new TranslationFile($sourceLocale, $trees));
+        return $formatter->formatOver($this->translationFile($formatter, $name, $locales), $base);
     }
 
     public function findFile(string $fileName): Path|null
@@ -184,6 +197,40 @@ final readonly class FileService
         if ($path !== null) {
             $this->deletePath($path);
         }
+    }
+
+    /**
+     * The stored file in $locales, with missing translations made.
+     *
+     * @param list<string> $locales
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    private function translationFile(FormatterInterface $formatter, string $name, array $locales): TranslationFile
+    {
+        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+        $locales = array_values(array_unique($locales));
+        $languages = $formatter->languages();
+
+        if ($languages !== FileLanguages::All && count($locales) !== 1) {
+            throw new UnsupportedLanguagesException($languages, $locales);
+        }
+
+        $sourceLocale = $this->sourceLocale($root->id) ?? $locales[0] ?? throw new UnsupportedLanguagesException($languages, $locales);
+        $wanted = $languages === FileLanguages::One ? $locales : array_values(array_unique([$sourceLocale, ...$locales]));
+        $trees = [];
+
+        foreach ($wanted as $locale) {
+            if ($locale !== $sourceLocale) {
+                $items = [];
+                $this->collectVariants($root->id, $locale, $items);
+                $this->memory->translateMissing($items, $locale);
+            }
+
+            $trees[$locale] = $this->loadBranch($root->id, $locale);
+        }
+
+        return new TranslationFile($sourceLocale, $trees);
     }
 
     /**

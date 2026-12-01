@@ -174,6 +174,8 @@ back. Ready ones are packages:
 | `eugene-erg/php-array-formatter-icu-i18n-translator` | Laravel `lang/*/*.php`, parsed, never executed |
 | `eugene-erg/yaml-formatter-icu-i18n-translator` | Symfony `translations/*.yaml` |
 | `eugene-erg/android-resources-formatter-icu-i18n-translator` | Android `strings.xml` |
+| `eugene-erg/xliff-formatter-icu-i18n-translator` | XLIFF 1.2 and 2.0: Symfony, Crowdin, Lokalise, Phrase |
+| `eugene-erg/xcstrings-formatter-icu-i18n-translator` | Apple String Catalogs (`.xcstrings`) |
 
 Writing one:
 
@@ -232,6 +234,9 @@ final readonly class JsonFormatter implements FormatterInterface
   (Laravel `:name` and `a|b`, printf `%1$s`).
 - **A file names its languages** in the returned `TranslationFile`: the source language and a tree for each
   language. Formats such as XLIFF read them from the file; `$locale` is what the caller passed.
+- **A format whose files hold more than texts** (comments, states, other languages) implements
+  `MergingFormatterInterface::formatOver(TranslationFile $file, string $base)`: it writes the texts into the file as
+  it is now and keeps the rest. `updateFile()` uses it.
 - **`Testing\InMemoryTranslator`** runs the whole import and export path in memory. Use it to test a format
   against the real translator, not only on its own.
 
@@ -399,6 +404,8 @@ $result->skipped;  // ['auth.old' => 'the file has no such message', …]
   messages that are themselves in that language.
 - A file that holds its source language too (XLIFF, PO from an agency) contributes only its translations.
 - `addFile()` of such a file stores the source and imports the translations at once; its result lists both.
+- From a file of several languages (a String Catalog) every language is taken, or only those in `only:`:
+  `importTranslations('xcstrings', 'app', $catalog, 'en', only: ['de'])`.
 
 ### Export a translated file
 
@@ -421,6 +428,22 @@ file_put_contents('translations/messages.fr.json', $translated);
 
 A format that holds a source and a target (XLIFF, PO) gets the source language from the translator, so it is asked
 for the target only. A format of all languages takes any number of them: `getFile('xcstrings', 'app', 'de', 'ru')`.
+
+`getFile()` builds the file from the stored texts alone. A file that holds more — comments, states, notes, languages
+not asked for, strings that are not translated — is updated instead, from the file as it is in the project:
+
+```php
+$catalog = file_get_contents('Localizable.xcstrings');
+
+// the languages the catalog holds, translated where missing; comments, other strings and states stay
+file_put_contents('Localizable.xcstrings', $translator->updateFile('xcstrings', 'Localizable', $catalog));
+
+// only German, added if the catalog has no German yet; Japanese and the rest stay as they are
+file_put_contents('Localizable.xcstrings', $translator->updateFile('xcstrings', 'Localizable', $catalog, 'de'));
+```
+
+`updateFile()` needs a format implementing `MergingFormatterInterface` (`FormatCannotMergeException` otherwise), and a
+language for a format of one language: `updateFile('android', 'strings', $ruXml, 'ru')`.
 
 ### Browse and edit translations
 
@@ -535,6 +558,7 @@ All exceptions implement `TranslatorExceptionInterface`:
 | Exception | When |
 |---|---|
 | `FormatNotFoundException` | Unknown file format key passed to `addFile()`/`getFile()` |
+| `FormatCannotMergeException` | `updateFile()` for a format that only writes files from scratch |
 | `FileNotFoundException` | File not found in DB when calling `getFile()` |
 | `GroupNotFoundException` | Group not found when calling `getTranslates()` or `setTranslate()` |
 | `UnknownTranslateKeyException` | `setTranslate()` called with a key that is neither a variant nor a plural form slot of the language |
