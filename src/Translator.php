@@ -154,11 +154,19 @@ readonly class Translator
      * languages itself): its texts become translations of the messages under the same keys,
      * plural forms of the language included, and the messages stay unchanged.
      *
+     * @param list<string> $only the languages to take from a file of several (a String Catalog); all when empty
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function importTranslations(string $format, string $name, string $content, string $locale): ImportResult
+    public function importTranslations(string $format, string $name, string $content, string $locale, array $only = []): ImportResult
     {
-        return $this->files->importTranslations($format, $name, $content, $this->locales->normalize($locale));
+        return $this->files->importTranslations(
+            $format,
+            $name,
+            $content,
+            $this->locales->normalize($locale),
+            array_map($this->locales->normalize(...), $only),
+        );
     }
 
     /**
@@ -170,6 +178,19 @@ readonly class Translator
     public function getFile(string $format, string $name, string ...$locales): string
     {
         return $this->files->getFile($format, $name, array_values(array_map($this->locales->normalize(...), $locales)));
+    }
+
+    /**
+     * $base, the file as it is now (read from the project), with the stored texts written into it:
+     * comments, states, other languages and strings the translator does not store stay as they are.
+     * Without $locales, the languages $base holds are updated. Formats that only write files from
+     * scratch throw FormatCannotMergeException.
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function updateFile(string $format, string $name, string $base, string ...$locales): string
+    {
+        return $this->files->updateFile($format, $name, $base, array_values(array_map($this->locales->normalize(...), $locales)));
     }
 
     /**
