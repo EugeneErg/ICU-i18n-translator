@@ -205,7 +205,7 @@ final readonly class JsonFormatter implements FormatterInterface
 
     public function format(TranslationFile $file): string
     {
-        return json_encode($this->data($file->first(), $file->targetLocales()[0] ?? $file->sourceLocale), JSON_THROW_ON_ERROR);
+        return json_encode($this->data($file->first(), $file->firstLocale()), JSON_THROW_ON_ERROR);
     }
 
     private function tree(array $data, string $locale): FilePathContainer
@@ -515,8 +515,8 @@ to the ICU spelling once, e.g. `UPDATE … SET locale = 'en_US' WHERE locale = '
 message syntax (Laravel, printf) is separate from the file structure.
 
 - `FormatterInterface`: `languages(): FileLanguages`, `parse(string $content, string $locale): TranslationFile`,
-  `format(TranslationFile $file): string`. A format of one language uses `TranslationFile::single($locale, $tree)` and
-  `$file->first()`.
+  `format(TranslationFile $file): string`. A format of one language uses `TranslationFile::single($locale, $tree)`,
+  `$file->first()` and `$file->firstLocale()`.
 - Messages in `FilePathContainer` are always `Types`. A string leaf was taken as plain text, which made formats that
   returned ICU strings store `{0}` as text; now the type does not allow it. Parse messages with a
   `MessageSyntaxInterface` (`IcuSyntax` for ICU, `TextSyntax` for plain text).

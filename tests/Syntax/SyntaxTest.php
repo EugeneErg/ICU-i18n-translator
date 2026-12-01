@@ -67,6 +67,7 @@ final class SyntaxTest extends TestCase
         $this->assertSame(['ru' => $ru], $file->translations());
         $this->assertSame(['ru'], $file->targetLocales());
         $this->assertSame($ru, $file->first());
+        $this->assertSame('ru', $file->firstLocale());
         $this->assertNull((new TranslationFile('en', ['ru' => $ru]))->source());
         $this->assertSame(['en' => $en], TranslationFile::single('en', $en)->trees);
     }

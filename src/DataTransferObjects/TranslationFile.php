@@ -45,6 +45,14 @@ final readonly class TranslationFile
         throw new InvalidArgumentException('A file has at least one language.'); // @codeCoverageIgnore
     }
 
+    /**
+     * The language of first(): the language a file of one language is written in.
+     */
+    public function firstLocale(): string
+    {
+        return (string) array_key_first($this->trees);
+    }
+
     public function source(): FilePathContainer|null
     {
         return $this->trees[$this->sourceLocale] ?? null;
