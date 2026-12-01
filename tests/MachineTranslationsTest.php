@@ -6,10 +6,10 @@ namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Tests\Support\InMemoryStore;
 use Tests\Support\TranslatorFactory;
 
 /**
@@ -48,7 +48,7 @@ final class MachineTranslationsTest extends TestCase
         $store = new InMemoryStore();
         $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
         $translator->addFile('json', 'm', '{"a":"Hello"}', 'en');
-        $translator->addFile('json', 'm', '{"a":"Здравствуйте"}', 'ru', asTranslation: true);
+        $translator->importTranslations('json', 'm', '{"a":"Здравствуйте"}', 'ru');
 
         $this->assertFalse($translator->getTranslates($this->group($store, 'Hello')->id, 'ru')[0]->machine);
     }

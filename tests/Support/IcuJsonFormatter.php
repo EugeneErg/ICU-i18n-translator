@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
+use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\ICUMessageFormatParser\Parser;
 
@@ -23,17 +25,22 @@ final readonly class IcuJsonFormatter implements FormatterInterface
     {
     }
 
-    public function format(FilePathContainer $file): string
+    public function languages(): FileLanguages
     {
-        return (string) json_encode($this->tree($file), JSON_UNESCAPED_UNICODE);
+        return FileLanguages::One;
     }
 
-    public function parse(string $content): FilePathContainer
+    public function format(TranslationFile $file): string
+    {
+        return (string) json_encode($this->tree($file->first()), JSON_UNESCAPED_UNICODE);
+    }
+
+    public function parse(string $content, string $locale): TranslationFile
     {
         /** @var array<array-key, mixed> $messages */
         $messages = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
 
-        return $this->container($messages);
+        return TranslationFile::single($locale, $this->container($messages));
     }
 
     /**

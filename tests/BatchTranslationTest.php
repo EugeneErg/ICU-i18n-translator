@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Support\BatchDictionaryTranslator;
-use Tests\Support\InMemoryStore;
 use Tests\Support\TranslatorFactory;
 
 use function array_slice;

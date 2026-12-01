@@ -10,13 +10,17 @@ use EugeneErg\IcuI18nTranslator\Exceptions\InvalidPaginationException;
 use EugeneErg\IcuI18nTranslator\Exceptions\LostPlaceholderException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslationFailedException;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnexpectedTranslateDirectionException;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupTranslateRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryPathRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslateRepository;
 use EugeneErg\IcuI18nTranslator\Translator;
 use EugeneErg\ICUMessageFormatParser\Parser;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Support\CallbackTranslator;
-use Tests\Support\InMemoryStore;
 use Tests\Support\TranslatorFactory;
 
 /**
@@ -200,13 +204,13 @@ final class RobustnessTest extends TestCase
         $store = new InMemoryStore();
 
         return new Translator(
-            readGroupRepository: new Support\InMemoryGroupRepository($store),
-            writeGroupRepository: new Support\InMemoryGroupRepository($store),
-            readTranslateRepository: new Support\InMemoryTranslateRepository($store),
-            writeTranslateRepository: new Support\InMemoryTranslateRepository($store),
-            writeGroupTranslateRepository: new Support\InMemoryGroupTranslateRepository($store),
-            readPathRepository: new Support\InMemoryPathRepository($store),
-            writePathRepository: new Support\InMemoryPathRepository($store),
+            readGroupRepository: new InMemoryGroupRepository($store),
+            writeGroupRepository: new InMemoryGroupRepository($store),
+            readTranslateRepository: new InMemoryTranslateRepository($store),
+            writeTranslateRepository: new InMemoryTranslateRepository($store),
+            writeGroupTranslateRepository: new InMemoryGroupTranslateRepository($store),
+            readPathRepository: new InMemoryPathRepository($store),
+            writePathRepository: new InMemoryPathRepository($store),
             parser: new Parser(),
             translators: $providers,
             formatters: [],

@@ -92,6 +92,7 @@ readonly class Translator
             $localeVariator,
             new TranslatedMessageMapper($parser, $localeVariator),
             $formatters,
+            $this->locales,
         );
         $this->catalog = new CatalogService(
             $readGroupRepository,
@@ -137,30 +138,38 @@ readonly class Translator
     }
 
     /**
-     * By default the stored file becomes equal to $content (messages in $locale).
-     * With $asTranslation the content is a translation of the stored file into $locale:
-     * its texts become translations of the messages under the same keys (plural forms
-     * of the language included) and the messages stay unchanged.
+     * The stored file becomes equal to $content: the messages of its source language ($locale
+     * for a file in one language; formats such as XLIFF name it themselves). Other languages
+     * the file holds are imported as translations.
      *
      * @throws TranslatorExceptionInterface
      */
-    public function addFile(
-        string $format,
-        string $name,
-        string $content,
-        string $locale,
-        string|null $context = null,
-        bool $asTranslation = false,
-    ): ImportResult {
-        return $this->files->addFile($format, $name, $content, $this->locales->normalize($locale), $context, $asTranslation);
+    public function addFile(string $format, string $name, string $content, string $locale, string|null $context = null): ImportResult
+    {
+        return $this->files->addFile($format, $name, $content, $this->locales->normalize($locale), $context);
     }
 
     /**
+     * $content is a translation of the stored file into $locale (an XLIFF or PO file names its
+     * languages itself): its texts become translations of the messages under the same keys,
+     * plural forms of the language included, and the messages stay unchanged.
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function getFile(string $format, string $name, string $locale): string
+    public function importTranslations(string $format, string $name, string $content, string $locale): ImportResult
     {
-        return $this->files->getFile($format, $name, $this->locales->normalize($locale));
+        return $this->files->importTranslations($format, $name, $content, $this->locales->normalize($locale));
+    }
+
+    /**
+     * The file in $locales: one language for most formats (a source-and-target format adds the
+     * source itself), any number for a format that holds all languages.
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function getFile(string $format, string $name, string ...$locales): string
+    {
+        return $this->files->getFile($format, $name, array_values(array_map($this->locales->normalize(...), $locales)));
     }
 
     /**
