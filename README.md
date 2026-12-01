@@ -163,48 +163,77 @@ class DeepLTranslator implements TranslatorInterface
 }
 ```
 
-### 3. Implement FormatterInterface (for file import/export)
+### 3. Choose file formats
+
+A format is a `FormatterInterface`: it turns a file into trees of messages, one per language the file holds, and
+back. Ready ones are packages:
+
+| Package | Files |
+|---|---|
+| `eugene-erg/json-formatter-icu-i18n-translator` | JSON: FormatJS, i18next, vue-i18n, Laravel `lang/*.json` |
+| `eugene-erg/php-array-formatter-icu-i18n-translator` | Laravel `lang/*/*.php`, parsed, never executed |
+| `eugene-erg/yaml-formatter-icu-i18n-translator` | Symfony `translations/*.yaml` |
+| `eugene-erg/android-resources-formatter-icu-i18n-translator` | Android `strings.xml` |
+
+Writing one:
 
 ```php
-use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
+use EugeneErg\IcuI18nTranslator\FileLanguages;
+use EugeneErg\IcuI18nTranslator\FormatterInterface;
+use EugeneErg\IcuI18nTranslator\Syntax\IcuSyntax;
+use EugeneErg\IcuI18nTranslator\Syntax\MessageSyntaxInterface;
 
-class JsonFormatter implements FormatterInterface
+final readonly class JsonFormatter implements FormatterInterface
 {
-    public function parse(string $content): FilePathContainer
+    public function __construct(private MessageSyntaxInterface $syntax = new IcuSyntax())
     {
-        return $this->toContainer(json_decode($content, true, flags: JSON_THROW_ON_ERROR));
     }
 
-    public function format(FilePathContainer $file): string
+    public function languages(): FileLanguages
     {
-        return json_encode(
-            $this->fromContainer($file),
-            JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
-        );
+        return FileLanguages::One;            // SourceAndTarget for XLIFF/PO, All for a String Catalog
     }
 
-    private function toContainer(array $data): FilePathContainer
+    public function parse(string $content, string $locale): TranslationFile
+    {
+        $tree = $this->tree(json_decode($content, true, flags: JSON_THROW_ON_ERROR), $locale);
+
+        return TranslationFile::single($locale, $tree);
+    }
+
+    public function format(TranslationFile $file): string
+    {
+        return json_encode($this->data($file->first(), $file->firstLocale()), JSON_THROW_ON_ERROR);
+    }
+
+    private function tree(array $data, string $locale): FilePathContainer
     {
         $children = [];
         foreach ($data as $key => $value) {
-            $children[$key] = is_array($value) ? $this->toContainer($value) : (string)$value;
+            $children[$key] = is_array($value) ? $this->tree($value, $locale) : $this->syntax->toIcu($value, $locale);
         }
         return new FilePathContainer($children);
     }
 
-    private function fromContainer(FilePathContainer $container): array
+    private function data(FilePathContainer $tree, string $locale): array
     {
-        $result = [];
-        foreach ($container->children as $key => $child) {
-            $result[$key] = $child instanceof FilePathContainer
-                ? $this->fromContainer($child)
-                : (string)$child;
-        }
-        return $result;
+        return array_map(
+            fn ($child) => $child instanceof FilePathContainer ? $this->data($child, $locale) : $this->syntax->fromIcu($child, $locale),
+            $tree->children,
+        );
     }
 }
 ```
+
+- **Messages in the tree are always ICU** (`Types`). How a file writes them is its `MessageSyntaxInterface`:
+  `IcuSyntax` takes ICU as it is, `TextSyntax` is plain text in which `{` is a character, and packages add others
+  (Laravel `:name` and `a|b`, printf `%1$s`).
+- **A file names its languages** in the returned `TranslationFile`: the source language and a tree for each
+  language. Formats such as XLIFF read them from the file; `$locale` is what the caller passed.
+- **`Testing\InMemoryTranslator`** runs the whole import and export path in memory. Use it to test a format
+  against the real translator, not only on its own.
 
 ### 4. Wire everything together
 
@@ -354,7 +383,7 @@ A file that is already translated (by people or another tool) can be imported as
 messages instead of replacing them:
 
 ```php
-$result = $translator->addFile('json', 'messages', $russianJson, locale: 'ru', asTranslation: true);
+$result = $translator->importTranslations('json', 'messages', $russianJson, locale: 'ru');
 
 $result->imported; // ['auth.login', 'cart.items', …]
 $result->skipped;  // ['auth.old' => 'the file has no such message', …]
@@ -368,13 +397,14 @@ $result->skipped;  // ['auth.old' => 'the file has no such message', …]
 - Skipped, with the reason in `$result->skipped`: keys the file does not have, a message where the file has an
   object (and back), translations selecting on other arguments than the message, unknown arguments, and
   messages that are themselves in that language.
-- Without `asTranslation` the result lists every stored key.
+- A file that holds its source language too (XLIFF, PO from an agency) contributes only its translations.
+- `addFile()` of such a file stores the source and imports the translations at once; its result lists both.
 
 ### Export a translated file
 
 ```php
 // This triggers translation for any strings not yet in DB for locale 'fr'
-$translated = $translator->getFile('json', 'messages', locale: 'fr');
+$translated = $translator->getFile('json', 'messages', 'fr');
 file_put_contents('translations/messages.fr.json', $translated);
 // {
 //   "auth": {
@@ -388,6 +418,9 @@ file_put_contents('translations/messages.fr.json', $translated);
 //   }
 // }
 ```
+
+A format that holds a source and a target (XLIFF, PO) gets the source language from the translator, so it is asked
+for the target only. A format of all languages takes any number of them: `getFile('xcstrings', 'app', 'de', 'ru')`.
 
 ### Browse and edit translations
 
@@ -434,7 +467,7 @@ $translator = new Translator(
 ### Machine and manual translations
 
 `getTranslates()` tells who made each translation: `machine: true` for providers, `false` for translations
-written with `setTranslate()` or imported with `addFile(..., asTranslation: true)` (and for the message
+written with `setTranslate()` or imported with `importTranslations()` (and for the message
 itself), `null` when the slot has no own translation. Providers only fill empty slots, so they never
 overwrite a manual translation.
 
@@ -476,6 +509,25 @@ to the ICU spelling once, e.g. `UPDATE … SET locale = 'en_US' WHERE locale = '
 
 ---
 
+## Upgrading to 3.x
+
+3.0 changes how file formats work, so that a file can hold several languages (XLIFF, PO, String Catalogs) and a
+message syntax (Laravel, printf) is separate from the file structure.
+
+- `FormatterInterface`: `languages(): FileLanguages`, `parse(string $content, string $locale): TranslationFile`,
+  `format(TranslationFile $file): string`. A format of one language uses `TranslationFile::single($locale, $tree)`,
+  `$file->first()` and `$file->firstLocale()`.
+- Messages in `FilePathContainer` are always `Types`. A string leaf was taken as plain text, which made formats that
+  returned ICU strings store `{0}` as text; now the type does not allow it. Parse messages with a
+  `MessageSyntaxInterface` (`IcuSyntax` for ICU, `TextSyntax` for plain text).
+- `addFile(..., asTranslation: true)` is `importTranslations($format, $name, $content, $locale)`.
+- `getFile($format, $name, ...$locales)`: one locale as before; formats of all languages take several.
+- The in-memory repositories used by the tests are public in `EugeneErg\IcuI18nTranslator\Testing`, with
+  `InMemoryTranslator` that wires them.
+- Requires `eugene-erg/icu-message-format-parser` ^2.0.2 (apostrophes as in ICU: `Don't` is plain text).
+
+---
+
 ## Exceptions
 
 All exceptions implement `TranslatorExceptionInterface`:
@@ -492,6 +544,8 @@ All exceptions implement `TranslatorExceptionInterface`:
 | `LostPlaceholderException` | A translator dropped or invented an argument placeholder (reported as the cause of `TranslationFailedException`) |
 | `InvalidLocaleException` | An empty or malformed locale |
 | `InvalidPaginationException` | `getGroups()`/`getFiles()` called with a page or page size below 1 |
+| `UnsupportedLanguagesException` | `getFile()` asked for more languages than the format holds, or for none |
+| `SourceLanguageMissingException` | `addFile()` of a file without its source language (a translation: use `importTranslations()`) |
 
 ```php
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
@@ -520,7 +574,7 @@ Translator                          facade, public API (constructor and methods 
 ├── Services\IcuMessages            parsing/formatting with translator exceptions
 ├── Services\LocaleNormalizer       one spelling per locale
 │
-├── FormatterInterface[]            file format adapters (JSON, YAML, PHP array, …)
+├── FormatterInterface[]            file formats: structure (JSON, YAML, XLIFF…) + MessageSyntaxInterface
 ├── TranslatorInterface[]           external API adapters (DeepL, Google, OpenAI, …)
 └── 7 repository interfaces         your storage layer
 ```

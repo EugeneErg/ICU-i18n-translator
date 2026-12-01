@@ -8,6 +8,8 @@ use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnknownTranslateKeyException;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslateRepository;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\ICUMessageFormatParser\Assembler\TreeCasesAssembler;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
@@ -18,8 +20,6 @@ use NumberFormatter;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Tests\Support\InMemoryStore;
-use Tests\Support\InMemoryTranslateRepository;
 use Tests\Support\TranslatorFactory;
 
 use const JSON_THROW_ON_ERROR;

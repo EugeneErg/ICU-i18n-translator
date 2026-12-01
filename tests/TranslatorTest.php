@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
@@ -15,6 +16,7 @@ use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnexpectedTranslateDirectionException;
+use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
@@ -29,6 +31,8 @@ use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
 use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Pattern;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\ICUMessageFormatParser\Parser;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -593,6 +597,7 @@ final class TranslatorTest extends TestCase
         $s['readPath']->method('listByParentId')->willReturn([]);
 
         $formatter = self::createStub(FormatterInterface::class);
+        $formatter->method('languages')->willReturn(FileLanguages::One);
         $formatter->method('format')->willReturn('{"key":"value"}');
 
         $result = $this->makeTranslator($s, formatter: $formatter)->getFile('json', 'messages', 'en');
@@ -739,9 +744,9 @@ final class TranslatorTest extends TestCase
 
         $formatter = self::createStub(FormatterInterface::class);
         $formatter->method('parse')->willReturn(
-            new FilePathContainer(
-                children: ['greeting' => 'Bonjour'],
-            ),
+            TranslationFile::single('fr', new FilePathContainer(
+                children: ['greeting' => new Types([new Pattern('Bonjour')])],
+            )),
         );
 
         $this->makeTranslator($s, formatter: $formatter)
@@ -794,9 +799,9 @@ final class TranslatorTest extends TestCase
 
         $formatter = self::createStub(FormatterInterface::class);
         $formatter->method('parse')->willReturn(
-            new FilePathContainer(
-                children: ['greeting' => 'Bonjour'],
-            ),
+            TranslationFile::single('fr', new FilePathContainer(
+                children: ['greeting' => new Types([new Pattern('Bonjour')])],
+            )),
         );
 
         $this->makeTranslator($s, formatter: $formatter)

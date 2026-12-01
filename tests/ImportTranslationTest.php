@@ -6,15 +6,15 @@ namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Tests\Support\InMemoryStore;
 use Tests\Support\TranslatorFactory;
 
 use const JSON_UNESCAPED_UNICODE;
 
 /**
- * addFile(..., asTranslation: true): a file in another language fills translations.
+ * importTranslations(): a file in another language fills translations.
  *
  * @internal
  */
@@ -29,7 +29,7 @@ final class ImportTranslationTest extends TestCase
         $translator = $factory->translator;
         $translator->addFile('json', 'm', $this->json(['a' => 'Hello', 'b' => ['c' => 'Bye']]), 'en');
 
-        $result = $translator->addFile('json', 'm', $this->json(['a' => 'Привет', 'b' => ['c' => 'Пока']]), 'ru', asTranslation: true);
+        $result = $translator->importTranslations('json', 'm', $this->json(['a' => 'Привет', 'b' => ['c' => 'Пока']]), 'ru');
 
         $this->assertSame(['a', 'b.c'], $result->imported);
         $this->assertSame([], $result->skipped);
@@ -46,7 +46,7 @@ final class ImportTranslationTest extends TestCase
         $translator->addFile('json', 'm', $this->json(['p' => self::POSTS]), 'en');
         $russian = '{count, plural, one {# пост} few {# поста} many {# постов} other {# поста}}';
 
-        $translator->addFile('json', 'm', $this->json(['p' => $russian]), 'ru', asTranslation: true);
+        $translator->importTranslations('json', 'm', $this->json(['p' => $russian]), 'ru');
 
         // `few` equals `other` in Russian ("поста"), so the compact file omits it
         $this->assertSame(
@@ -68,7 +68,7 @@ final class ImportTranslationTest extends TestCase
         $translator = (new TranslatorFactory([], $store))->translator;
         $translator->addFile('json', 'm', $this->json(['p' => self::POSTS]), 'en');
 
-        $translator->addFile('json', 'm', $this->json(['p' => '{count, plural, other {# постов}}']), 'ru', asTranslation: true);
+        $translator->importTranslations('json', 'm', $this->json(['p' => '{count, plural, other {# постов}}']), 'ru');
 
         $translates = $translator->getTranslates($this->group($store)->id, 'ru');
         $this->assertSame('{count, number} постов', $translates[0]->pattern, '`one` of the message falls into `other` of the translation');
@@ -83,7 +83,7 @@ final class ImportTranslationTest extends TestCase
         $translator = (new TranslatorFactory([]))->translator;
         $translator->addFile('json', 'm', $this->json(['g' => '{g, select, male {He} female {She} other {They}}']), 'en');
 
-        $translator->addFile('json', 'm', $this->json(['g' => '{g, select, male {Он} other {Они}}']), 'ru', asTranslation: true);
+        $translator->importTranslations('json', 'm', $this->json(['g' => '{g, select, male {Он} other {Они}}']), 'ru');
 
         $this->assertSame('Они', $translator->translateMessage('{g, select, male {He} female {She} other {They}}', ['g' => 'female'], 'ru', 'en'));
         $this->assertSame('Он', $translator->translateMessage('{g, select, male {He} female {She} other {They}}', ['g' => 'male'], 'ru', 'en'));
@@ -97,7 +97,7 @@ final class ImportTranslationTest extends TestCase
         $translator->addFile('json', 'm', $this->json(['a' => 'Hello']), 'en');
         $this->assertSame($this->json(['a' => 'Машинный привет']), $translator->getFile('json', 'm', 'ru'));
 
-        $translator->addFile('json', 'm', $this->json(['a' => 'Привет']), 'ru', asTranslation: true);
+        $translator->importTranslations('json', 'm', $this->json(['a' => 'Привет']), 'ru');
 
         $this->assertSame($this->json(['a' => 'Привет']), $translator->getFile('json', 'm', 'ru'));
         $this->assertSame('Привет', $translator->translateText('Hello', 'ru', 'en'));
@@ -115,14 +115,14 @@ final class ImportTranslationTest extends TestCase
             'arguments' => 'Hello {name}',
         ]), 'en');
 
-        $result = $translator->addFile('json', 'm', $this->json([
+        $result = $translator->importTranslations('json', 'm', $this->json([
             'ok' => 'Привет',
             'unknown' => 'Что-то',
             'branch' => 'не объект',
             'leaf' => ['x' => 'не сообщение'],
             'selectors' => '{g, select, f {{n, plural, other {# дней}}} other {# дней}}',
             'arguments' => 'Привет {user}',
-        ]), 'ru', asTranslation: true);
+        ]), 'ru');
 
         $this->assertSame(['ok'], $result->imported);
         $this->assertSame([
@@ -140,7 +140,7 @@ final class ImportTranslationTest extends TestCase
         $translator = (new TranslatorFactory([]))->translator;
         $translator->addFile('json', 'm', $this->json(['a' => 'Hello']), 'en');
 
-        $result = $translator->addFile('json', 'm', $this->json(['a' => 'Hi']), 'en', asTranslation: true);
+        $result = $translator->importTranslations('json', 'm', $this->json(['a' => 'Hi']), 'en');
 
         $this->assertSame(['a' => 'the message itself is in this language'], $result->skipped);
         $this->assertSame($this->json(['a' => 'Hello']), $translator->getFile('json', 'm', 'en'));
@@ -151,7 +151,7 @@ final class ImportTranslationTest extends TestCase
     {
         $this->expectException(FileNotFoundException::class);
 
-        (new TranslatorFactory([]))->translator->addFile('json', 'missing', $this->json(['a' => 'x']), 'ru', asTranslation: true);
+        (new TranslatorFactory([]))->translator->importTranslations('json', 'missing', $this->json(['a' => 'x']), 'ru');
     }
 
     #[Test]

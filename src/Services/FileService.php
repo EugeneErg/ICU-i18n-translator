@@ -6,13 +6,17 @@ namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\InvalidPaginationException;
+use EugeneErg\IcuI18nTranslator\Exceptions\SourceLanguageMissingException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
+use EugeneErg\IcuI18nTranslator\Exceptions\UnsupportedLanguagesException;
+use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
@@ -28,6 +32,7 @@ use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 
+use function count;
 use function is_string;
 
 /**
@@ -56,41 +61,83 @@ final readonly class FileService
         private LocaleVariator $localeVariator,
         private TranslatedMessageMapper $mapper,
         private array $formatters,
+        private LocaleNormalizer $locales = new LocaleNormalizer(),
     ) {
     }
 
     /**
-     * Without $asTranslation the stored file becomes equal to $content (messages in $locale).
-     * With it the file is a translation: its texts are stored as $locale translations of the
-     * messages under the same keys, the messages themselves stay unchanged.
+     * The stored file becomes equal to the source language of $content; the other languages
+     * the file holds (an XLIFF target, a String Catalog) are imported as translations.
      *
      * @throws TranslatorExceptionInterface
      */
-    public function addFile(string $format, string $name, string $content, string $locale, string|null $context, bool $asTranslation): ImportResult
+    public function addFile(string $format, string $name, string $content, string $locale, string|null $context): ImportResult
     {
-        $file = $this->formatter($format)->parse($content);
-
-        if (!$asTranslation) {
-            return $this->saveBranch($file, $name, $locale, $context, null, '');
-        }
-
+        $file = $this->formatter($format)->parse($content, $locale);
+        $sourceLocale = $this->locales->normalize($file->sourceLocale);
+        $source = $file->source() ?? throw new SourceLanguageMissingException($file->sourceLocale);
+        $result = $this->saveBranch($source, $name, $sourceLocale, $context, null, '');
         $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
 
-        return $this->importBranch($file, $root->id, '', $locale);
+        foreach ($file->translations() as $target => $tree) {
+            $result = $result->merge($this->importBranch($tree, $root->id, '', $this->locales->normalize($target)));
+        }
+
+        return $result;
     }
 
     /**
+     * The texts of $content become translations of the stored file's messages under the
+     * same keys; the messages stay unchanged. A file that also holds its source language
+     * (XLIFF, PO) contributes only its translations.
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function getFile(string $format, string $name, string $locale): string
+    public function importTranslations(string $format, string $name, string $content, string $locale): ImportResult
+    {
+        $file = $this->formatter($format)->parse($content, $locale);
+        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+        $result = new ImportResult();
+
+        foreach (count($file->trees) > 1 ? $file->translations() : $file->trees as $target => $tree) {
+            $result = $result->merge($this->importBranch($tree, $root->id, '', $this->locales->normalize($target)));
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<string> $locales normalized; one for a format of one language or of a source and
+     *                              a target, any number for a format of all languages
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function getFile(string $format, string $name, array $locales): string
     {
         $formatter = $this->formatter($format);
         $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
-        $items = [];
-        $this->collectVariants($root->id, $locale, $items);
-        $this->memory->translateMissing($items, $locale);
+        $locales = array_values(array_unique($locales));
+        $languages = $formatter->languages();
 
-        return $formatter->format($this->loadBranch($root->id, $locale));
+        if ($languages !== FileLanguages::All && count($locales) !== 1) {
+            throw new UnsupportedLanguagesException($languages, $locales);
+        }
+
+        $sourceLocale = $this->sourceLocale($root->id) ?? $locales[0] ?? throw new UnsupportedLanguagesException($languages, $locales);
+        $wanted = $languages === FileLanguages::One ? $locales : array_values(array_unique([$sourceLocale, ...$locales]));
+        $trees = [];
+
+        foreach ($wanted as $locale) {
+            if ($locale !== $sourceLocale) {
+                $items = [];
+                $this->collectVariants($root->id, $locale, $items);
+                $this->memory->translateMissing($items, $locale);
+            }
+
+            $trees[$locale] = $this->loadBranch($root->id, $locale);
+        }
+
+        return $formatter->format(new TranslationFile($sourceLocale, $trees));
     }
 
     public function findFile(string $fileName): Path|null
@@ -140,6 +187,24 @@ final readonly class FileService
     }
 
     /**
+     * The language the file's messages were written in: that of its first message.
+     */
+    private function sourceLocale(PathId $pathId): string|null
+    {
+        foreach ($this->readPaths->listByParentId($pathId) as $path) {
+            $locale = $path->groupId === null
+                ? $this->sourceLocale($path->id)
+                : $this->readGroups->find($path->groupId)?->locale;
+
+            if ($locale !== null) {
+                return $locale;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @throws FormatNotFoundException
      */
     private function formatter(string $format): FormatterInterface
@@ -170,7 +235,7 @@ final readonly class FileService
             if ($child instanceof FilePathContainer) {
                 $result = $result->merge($this->saveBranch($child, $value, $locale, $context, $path->id, $prefix . $value . '.'));
             } else {
-                $this->saveMessage($this->message($child), $value, $locale, $context, $path->id);
+                $this->saveMessage($child, $value, $locale, $context, $path->id);
                 $result = $result->merge(new ImportResult([$prefix . $value]));
             }
         }
@@ -204,7 +269,7 @@ final readonly class FileService
                 continue;
             }
 
-            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage($path->groupId, $this->message($child), $locale);
+            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage($path->groupId, $child, $locale);
             $result = $result->merge($reason === null ? new ImportResult([$key]) : new ImportResult(skipped: [$key => $reason]));
         }
 
@@ -239,14 +304,6 @@ final readonly class FileService
         }
 
         return null;
-    }
-
-    /**
-     * @throws TranslatorExceptionInterface
-     */
-    private function message(string|Types $child): Types
-    {
-        return $child instanceof Types ? $child : $this->icu->parse($this->icu->quote($child));
     }
 
     private function saveMessage(Types $message, string $name, string $locale, string|null $context, PathId $parentId): void
