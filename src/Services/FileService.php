@@ -27,6 +27,7 @@ use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
@@ -63,6 +64,7 @@ final readonly class FileService
         private IcuMessages $icu,
         private LocaleVariator $localeVariator,
         private TranslatedMessageMapper $mapper,
+        private MessageChain $messageChain,
         private array $formatters,
         private LocaleNormalizer $locales = new LocaleNormalizer(),
     ) {
@@ -224,6 +226,8 @@ final readonly class FileService
             if ($locale !== $sourceLocale) {
                 $items = [];
                 $this->collectVariants($root->id, $locale, $items);
+                // whole messages first; the variants no provider of them translated go one by one
+                $this->messageChain->translate(array_column($items, 'group'), $locale);
                 $this->memory->translateMissing($items, $locale);
             }
 

@@ -523,6 +523,37 @@ final class DeepLTranslator implements BatchTranslatorInterface
 Other providers receive the texts one by one. Failures are handled per text: a text that a provider spoils
 (lost placeholder, wrong number of results, exception) is asked from the next provider, the rest is kept.
 
+### Whole messages
+
+A provider that understands ICU — a language model, say — can translate a message whole: every plural
+form and select branch at once, agreed with the grammar of the target language, including forms the source
+language lacks (Russian `few` and `many` for an English `one`/`other`). It implements
+`MessageTranslatorInterface` and goes into the same `translators` list; one object may implement both
+interfaces:
+
+```php
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
+
+final class LlmTranslator implements MessageTranslatorInterface
+{
+    /** @param array<string, SourceMessage> $messages */
+    public function translateMessages(array $messages, string $fromLocale, string $toLocale): array
+    {
+        // one request for all $messages ($message->message is ICU, $message->context what it is about);
+        // return ICU messages in $toLocale by the same ids, leave out what failed
+    }
+
+    public function canTranslate(string $toLocale, ?string $fromLocale = null): bool { /* ... */ }
+}
+```
+
+`getFile()`, `updateFile()` and `translateMessage()` ask these providers first, for the messages that miss
+variants in the language. Every answer is checked like an imported translation: the same arguments, the same
+selectors, plural forms of the target language. An answer that fails the check, is left out or comes from a
+provider that throws goes to the next provider of messages, and in the end to the `TranslatorInterface`
+providers variant by variant. Answers are stored as machine translations; manual translations of the message
+stay. `translateText()` does not use them: plain text has no forms to agree.
+
 ### Locales
 
 Locales are normalized with php-intl before use, so `EN`, `en`, `en-us`, `en_US` and `EN-us` are one language
@@ -594,12 +625,14 @@ Translator                          facade, public API (constructor and methods 
 ├── Translation\TranslationMemory   stored translations of variants: reuse or translate and store
 ├── Translation\VariantTranslator   one variant → providers, ICU arguments as checked placeholders
 ├── Translation\ProviderChain       TranslatorInterface[] in order, with fallback, batches (BatchTranslatorInterface)
+├── Translation\MessageChain        MessageTranslatorInterface[]: whole messages, checked, before the variants
 ├── Plural\LocaleVariator           plural form slots of the target language (PluralRules, SlotKey)
 ├── Services\IcuMessages            parsing/formatting with translator exceptions
 ├── Services\LocaleNormalizer       one spelling per locale
 │
 ├── FormatterInterface[]            file formats: structure (JSON, YAML, XLIFF…) + MessageSyntaxInterface
 ├── TranslatorInterface[]           external API adapters (DeepL, Google, OpenAI, …)
+├── MessageTranslatorInterface[]    providers of whole ICU messages (language models)
 └── 7 repository interfaces         your storage layer
 ```
 
