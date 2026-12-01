@@ -10,6 +10,7 @@ use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
 use EugeneErg\IcuI18nTranslator\Translation\VariantTranslator;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
@@ -27,6 +28,7 @@ final readonly class MessageService
         private WriteGroupRepositoryInterface $writeGroups,
         private ReadTranslateRepositoryInterface $readTranslates,
         private TranslationMemory $memory,
+        private MessageChain $messageChain,
         private VariantTranslator $variantTranslator,
         private IcuMessages $icu,
         private LocaleVariator $localeVariator,
@@ -78,8 +80,14 @@ final readonly class MessageService
             context: $context,
             locale: $fromLocale,
         );
-        $translate = $this->memory->findSlot($group->id, $slot, $toLocale)
-            ?? $this->memory->variant($group, $key, $variant, $toLocale);
+        $translate = $this->memory->findSlot($group->id, $slot, $toLocale);
+
+        if ($translate === null) {
+            // the whole message first, the needed variant alone if no provider of messages could
+            $this->messageChain->translate([$group], $toLocale);
+            $translate = $this->memory->findSlot($group->id, $slot, $toLocale)
+                ?? $this->memory->variant($group, $key, $variant, $toLocale);
+        }
 
         return $this->icu->format($toLocale, $translate->pattern, $values);
     }

@@ -23,6 +23,7 @@ use EugeneErg\IcuI18nTranslator\Services\FileService;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\IcuI18nTranslator\Services\LocaleNormalizer;
 use EugeneErg\IcuI18nTranslator\Services\MessageService;
+use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
 use EugeneErg\IcuI18nTranslator\Translation\ProviderChain;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
@@ -51,7 +52,8 @@ readonly class Translator
     private LocaleNormalizer $locales;
 
     /**
-     * @param TranslatorInterface[] $translators providers, tried in order
+     * @param array<MessageTranslatorInterface|TranslatorInterface> $translators providers, tried in order;
+     *                                                                           messages go to MessageTranslatorInterface first
      * @param FormatterInterface[] $formatters file formats by name
      */
     public function __construct(
@@ -69,14 +71,26 @@ readonly class Translator
     ) {
         $this->locales = new LocaleNormalizer();
         $icu = new IcuMessages($parser);
-        $variantTranslator = new VariantTranslator(new ProviderChain($translators), $icu);
+        $variantTranslator = new VariantTranslator(
+            new ProviderChain(array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof TranslatorInterface))),
+            $icu,
+        );
         $memory = new TranslationMemory($readTranslateRepository, $writeTranslateRepository, $writeGroupTranslateRepository, $variantTranslator);
+        $mapper = new TranslatedMessageMapper($parser, $localeVariator);
+        $messageChain = new MessageChain(
+            array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof MessageTranslatorInterface)),
+            $readTranslateRepository,
+            $memory,
+            $mapper,
+            $icu,
+        );
 
         $this->messages = new MessageService(
             $readGroupRepository,
             $writeGroupRepository,
             $readTranslateRepository,
             $memory,
+            $messageChain,
             $variantTranslator,
             $icu,
             $localeVariator,
@@ -90,7 +104,8 @@ readonly class Translator
             $memory,
             $icu,
             $localeVariator,
-            new TranslatedMessageMapper($parser, $localeVariator),
+            $mapper,
+            $messageChain,
             $formatters,
             $this->locales,
         );

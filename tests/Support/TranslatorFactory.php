@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\Testing\DictionaryTranslator;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
@@ -21,7 +22,7 @@ final readonly class TranslatorFactory
 
     /**
      * @param array<string, string> $dictionary
-     * @param TranslatorInterface[] $providers tried before the dictionary
+     * @param array<MessageTranslatorInterface|TranslatorInterface> $providers tried before the dictionary
      */
     public function __construct(array $dictionary, public InMemoryStore $store = new InMemoryStore(), array $providers = [])
     {

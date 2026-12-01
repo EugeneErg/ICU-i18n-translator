@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Testing;
 
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
+use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Translator;
 use EugeneErg\IcuI18nTranslator\TranslatorInterface;
@@ -27,7 +28,7 @@ final readonly class InMemoryTranslator
     /**
      * @param array<string, FormatterInterface> $formatters
      * @param array<string, string> $dictionary phrase => translation, for the last provider
-     * @param TranslatorInterface[] $providers tried before the dictionary
+     * @param array<MessageTranslatorInterface|TranslatorInterface> $providers tried before the dictionary
      */
     public function __construct(
         array $formatters = [],
