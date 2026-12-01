@@ -14,6 +14,7 @@ interface WritePathRepositoryInterface
         string $value,
         PathId|null $parentId = null,
         GroupId|null $groupId = null,
+        string|null $note = null,
     ): Path;
 
     public function delete(PathId $id): void;

@@ -14,6 +14,7 @@ final readonly class Path
         public string $value,
         public PathId|null $parentId = null,
         public GroupId|null $groupId = null,
+        public string|null $note = null,
     ) {
     }
 }

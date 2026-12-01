@@ -39,8 +39,9 @@ final readonly class MessageChain
 
     /**
      * @param iterable<Group> $groups
+     * @param array<string, list<string>> $notes what the files explain about the messages, by group id
      */
-    public function translate(iterable $groups, string $locale): void
+    public function translate(iterable $groups, string $locale, array $notes = []): void
     {
         if ($this->providers === []) {
             return;
@@ -58,7 +59,8 @@ final readonly class MessageChain
             $missing = $this->missing($group, $locale);
 
             if ($missing !== []) {
-                $pending[$group->locale][] = ['group' => $group, 'missing' => $missing];
+                $note = $notes[$group->id->value] ?? [];
+                $pending[$group->locale][] = ['group' => $group, 'missing' => $missing, 'note' => $note === [] ? null : implode("\n", $note)];
             }
         }
 
@@ -87,7 +89,7 @@ final readonly class MessageChain
     }
 
     /**
-     * @param list<array{group: Group, missing: array<string, Types>}> $items
+     * @param list<array{group: Group, missing: array<string, Types>, note: string|null}> $items
      */
     private function ask(string $fromLocale, string $toLocale, array $items): void
     {
@@ -106,7 +108,7 @@ final readonly class MessageChain
             $messages = [];
 
             foreach ($items as $id => $item) {
-                $messages[$id] = new SourceMessage($item['group']->originalPattern, $item['group']->context);
+                $messages[$id] = new SourceMessage($item['group']->originalPattern, $item['group']->context, $item['note']);
             }
 
             try {

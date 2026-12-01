@@ -55,9 +55,9 @@ final readonly class InMemoryPathRepository implements ReadPathRepositoryInterfa
         return $this->store->paths[$id->value] ?? null;
     }
 
-    public function create(string $value, PathId|null $parentId = null, GroupId|null $groupId = null): Path
+    public function create(string $value, PathId|null $parentId = null, GroupId|null $groupId = null, string|null $note = null): Path
     {
-        $path = new Path(new PathId($this->store->nextId()), $value, $parentId, $groupId);
+        $path = new Path(new PathId($this->store->nextId()), $value, $parentId, $groupId, $note);
 
         return $this->store->paths[$path->id->value] = $path;
     }

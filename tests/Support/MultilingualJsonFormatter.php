@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\ICUMessageFormatParser\Parser;
 
 use function is_array;
@@ -41,7 +41,7 @@ final readonly class MultilingualJsonFormatter implements FormatterInterface
 
         foreach ($data as $key => $messages) {
             if (is_array($messages)) {
-                $trees[$key] = new FilePathContainer(array_map($this->parser->parse(...), $messages));
+                $trees[$key] = new FilePathContainer(array_map(fn (string $message): Message => new Message($this->parser->parse($message)), $messages));
             }
         }
 
@@ -53,7 +53,7 @@ final readonly class MultilingualJsonFormatter implements FormatterInterface
         $data = ['source' => $file->sourceLocale];
 
         foreach ($file->trees as $locale => $tree) {
-            $data[$locale] = array_map(static fn (FilePathContainer|Types $message): string => $message instanceof Types ? (string) $message : '', $tree->children);
+            $data[$locale] = array_map(static fn (FilePathContainer|Message $message): string => $message instanceof Message ? (string) $message->types : '', $tree->children);
         }
 
         return (string) json_encode($data, JSON_UNESCAPED_UNICODE);
