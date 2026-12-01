@@ -6,6 +6,7 @@ namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
@@ -68,6 +69,16 @@ final readonly class FileService
         private array $formatters,
         private LocaleNormalizer $locales = new LocaleNormalizer(),
     ) {
+    }
+
+    /**
+     * The context of the file narrowed by that of the message: "checkout / menu".
+     */
+    private static function context(string|null $file, string|null $message): string|null
+    {
+        $parts = array_filter([$file, $message], static fn (string|null $part): bool => $part !== null && $part !== '');
+
+        return $parts === [] ? null : implode(' / ', $parts);
     }
 
     /**
@@ -225,9 +236,10 @@ final readonly class FileService
         foreach ($wanted as $locale) {
             if ($locale !== $sourceLocale) {
                 $items = [];
-                $this->collectVariants($root->id, $locale, $items);
+                $notes = [];
+                $this->collectVariants($root->id, $locale, $items, $notes);
                 // whole messages first; the variants no provider of them translated go one by one
-                $this->messageChain->translate(array_column($items, 'group'), $locale);
+                $this->messageChain->translate(array_column($items, 'group'), $locale, $notes);
                 $this->memory->translateMissing($items, $locale);
             }
 
@@ -320,7 +332,7 @@ final readonly class FileService
                 continue;
             }
 
-            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage($path->groupId, $child, $locale);
+            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage($path->groupId, $child->types, $locale);
             $result = $result->merge($reason === null ? new ImportResult([$key]) : new ImportResult(skipped: [$key => $reason]));
         }
 
@@ -357,27 +369,28 @@ final readonly class FileService
         return null;
     }
 
-    private function saveMessage(Types $message, string $name, string $locale, string|null $context, PathId $parentId): void
+    private function saveMessage(Message $message, string $name, string $locale, string|null $context, PathId $parentId): void
     {
-        $original = (string) $message;
+        $original = (string) $message->types;
+        $context = self::context($context, $message->context);
         $group = $this->readGroups->findByPattern(originalPattern: $original, context: $context, locale: $locale)
             ?? $this->writeGroups->create(
                 originalPattern: $original,
-                pattern: (string) $this->icu->cases($message)->variator,
+                pattern: (string) $this->icu->cases($message->types)->variator,
                 context: $context,
                 locale: $locale,
             );
         $path = $this->find($name, $parentId);
 
-        if ($path !== null && $path->groupId?->value === $group->id->value) {
+        if ($path !== null && $path->groupId?->value === $group->id->value && $path->note === $message->note) {
             return;
         }
 
         if ($path !== null) {
-            $this->deletePath($path); // the message changed, or a branch became a message
+            $this->deletePath($path); // the message or its note changed, or a branch became a message
         }
 
-        $this->writePaths->create(value: $name, parentId: $parentId, groupId: $group->id);
+        $this->writePaths->create(value: $name, parentId: $parentId, groupId: $group->id, note: $message->note);
     }
 
     private function find(string $name, PathId|null $parentId): Path|null
@@ -395,17 +408,19 @@ final readonly class FileService
     }
 
     /**
-     * Variants of every message of the branch that are not in $locale yet.
+     * Variants of every message of the branch that are not in $locale yet, and the notes
+     * of the messages by group: one message may stand under several keys.
      *
      * @param list<array{group: Group, key: string, variant: Types}> $items
+     * @param array<string, list<string>> $notes
      *
      * @throws TranslatorExceptionInterface
      */
-    private function collectVariants(PathId $pathId, string $locale, array &$items): void
+    private function collectVariants(PathId $pathId, string $locale, array &$items, array &$notes): void
     {
         foreach ($this->readPaths->listByParentId($pathId) as $path) {
             if ($path->groupId === null) {
-                $this->collectVariants($path->id, $locale, $items);
+                $this->collectVariants($path->id, $locale, $items, $notes);
 
                 continue;
             }
@@ -414,6 +429,10 @@ final readonly class FileService
 
             if ($group === null || $group->locale === $locale) {
                 continue; // reported by loadMessage(), or nothing to translate
+            }
+
+            if ($path->note !== null && !in_array($path->note, $notes[$group->id->value] ?? [], true)) {
+                $notes[$group->id->value][] = $path->note;
             }
 
             foreach ($this->icu->cases($this->icu->parse($group->originalPattern))->types as $key => $variant) {
@@ -441,7 +460,15 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function loadMessage(Path $path, string $locale): Types
+    private function loadMessage(Path $path, string $locale): Message
+    {
+        return new Message($this->loadTypes($path, $locale), note: $path->note);
+    }
+
+    /**
+     * @throws TranslatorExceptionInterface
+     */
+    private function loadTypes(Path $path, string $locale): Types
     {
         $group = $path->groupId === null ? null : $this->readGroups->find($path->groupId);
 

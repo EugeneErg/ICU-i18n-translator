@@ -57,7 +57,7 @@ group_translates   — which translate belongs to which group variant
   group_id, translate_id, key, source_id
 
 path               — node in a localization file tree
-  parent_id, group_id, value
+  parent_id, group_id, value, note   ← note: what the file explains about the message
 ```
 
 A `group` never stores translated text directly. It stores the ICU selector and points to `translate` records through `group_translates`. This means the string `{count} item` can be reused across many groups.
@@ -181,6 +181,7 @@ Writing one:
 
 ```php
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
@@ -214,7 +215,7 @@ final readonly class JsonFormatter implements FormatterInterface
     {
         $children = [];
         foreach ($data as $key => $value) {
-            $children[$key] = is_array($value) ? $this->tree($value, $locale) : $this->syntax->toIcu($value, $locale);
+            $children[$key] = is_array($value) ? $this->tree($value, $locale) : new Message($this->syntax->toIcu($value, $locale));
         }
         return new FilePathContainer($children);
     }
@@ -222,14 +223,18 @@ final readonly class JsonFormatter implements FormatterInterface
     private function data(FilePathContainer $tree, string $locale): array
     {
         return array_map(
-            fn ($child) => $child instanceof FilePathContainer ? $this->data($child, $locale) : $this->syntax->fromIcu($child, $locale),
+            fn ($child) => $child instanceof FilePathContainer ? $this->data($child, $locale) : $this->syntax->fromIcu($child->types, $locale),
             $tree->children,
         );
     }
 }
 ```
 
-- **Messages in the tree are always ICU** (`Types`). How a file writes them is its `MessageSyntaxInterface`:
+- **Messages in the tree are `Message`**: the parsed ICU (`Types`) and, when the file has them, a `context` that
+  tells apart the same text (gettext `msgctxt`) and a `note` for a translator (`#.`, `<note>`, a catalog comment).
+  The context becomes part of what the translation is stored under (`"<file context> / <message context>"`); the
+  note is kept with the key, given to providers of whole messages and returned on export, so a format can write it.
+- **Messages are always ICU.** How a file writes them is its `MessageSyntaxInterface`:
   `IcuSyntax` takes ICU as it is, `TextSyntax` is plain text in which `{` is a character, and packages add others
   (Laravel `:name` and `a|b`, printf `%1$s`).
 - **A file names its languages** in the returned `TranslationFile`: the source language and a tree for each
@@ -562,6 +567,19 @@ Locales are normalized with php-intl before use, so `EN`, `en`, `en-us`, `en_US`
 to the ICU spelling once, e.g. `UPDATE … SET locale = 'en_US' WHERE locale = 'en-US'`.
 
 ---
+
+## Upgrading to 4.x
+
+4.0 lets a file say more about its messages than their text.
+
+- Leaves of `FilePathContainer` are `DataTransferObjects\Message` (`types`, `context`, `note`) instead of `Types`:
+  formats wrap what they parse in `new Message($types)` and read `$message->types` on export.
+- `Path` has `note`, and `WritePathRepositoryInterface::create()` takes `?string $note`: add a nullable text column
+  `note` to the table of paths.
+- A message whose file gives a context is stored under `"<file context> / <message context>"`. PO entries with
+  `msgctxt` shared one translation per text before; after the upgrade they are translated apart, once.
+- `SourceMessage` has `note`: providers of whole messages get what the files explain (several notes of one message
+  joined by new lines).
 
 ## Upgrading to 3.x
 

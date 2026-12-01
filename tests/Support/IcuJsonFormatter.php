@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
@@ -51,7 +52,7 @@ final readonly class IcuJsonFormatter implements FormatterInterface
         $result = [];
 
         foreach ($file->children as $name => $child) {
-            $result[$name] = $child instanceof FilePathContainer ? $this->tree($child) : (string) $child;
+            $result[$name] = $child instanceof FilePathContainer ? $this->tree($child) : (string) $child->types;
         }
 
         return $result;
@@ -67,7 +68,7 @@ final readonly class IcuJsonFormatter implements FormatterInterface
         foreach ($messages as $name => $value) {
             $children[$name] = is_array($value)
                 ? $this->container($value)
-                : $this->parser->parse(is_string($value) ? $value : '');
+                : new Message($this->parser->parse(is_string($value) ? $value : ''));
         }
 
         return new FilePathContainer($children);

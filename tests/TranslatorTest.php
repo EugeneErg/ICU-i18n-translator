@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
@@ -745,7 +746,7 @@ final class TranslatorTest extends TestCase
         $formatter = self::createStub(FormatterInterface::class);
         $formatter->method('parse')->willReturn(
             TranslationFile::single('fr', new FilePathContainer(
-                children: ['greeting' => new Types([new Pattern('Bonjour')])],
+                children: ['greeting' => new Message(new Types([new Pattern('Bonjour')]))],
             )),
         );
 
@@ -800,7 +801,7 @@ final class TranslatorTest extends TestCase
         $formatter = self::createStub(FormatterInterface::class);
         $formatter->method('parse')->willReturn(
             TranslationFile::single('fr', new FilePathContainer(
-                children: ['greeting' => new Types([new Pattern('Bonjour')])],
+                children: ['greeting' => new Message(new Types([new Pattern('Bonjour')]))],
             )),
         );
 
