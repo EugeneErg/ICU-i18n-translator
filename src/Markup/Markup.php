@@ -8,7 +8,7 @@ use function in_array;
 
 /**
  * XML inline markup in the text of messages: elements (`<b>`, `<g id="1">`), entities
- * (`&amp;`), comments and CDATA. A format whose texts are XML says so with it
+ * (`&amp;`), comments and CDATA (whose content is words). A format whose texts are XML says so with it
  * (MarkupFormatterInterface), and the translator then keeps the markup intact:
  *
  * - providers of texts see only the words: every tag is a placeholder they must give back,

@@ -252,7 +252,8 @@ final readonly class JsonFormatter implements FormatterInterface
   order in which the elements still nest (`Click {0}here{1} & go`); a provider that breaks them is skipped like one
   that loses an ICU argument. A whole-message answer or an imported translation is stored only with the same tags
   and codes, well formed; otherwise the message is skipped with the reason. Elements named in `Markup::$codes`
-  are codes with their content (XLIFF `<ph>`, Android `<xliff:g>`). A message of such a file must be well-formed
+  are codes with their content (XLIFF `<ph>`, Android `<xliff:g>`). CDATA is words: its tags are text, and a
+  translation gives it back escaped (`&lt;b&gt;`). A message of such a file must be well-formed
   XML itself, and is given back so: when the shortest form would share a start tag between plural variants, every
   variant stands whole. Messages from code (`translateMessage()`) and `setTranslate()` are not checked.
 - **`Testing\InMemoryTranslator`** runs the whole import and export path in memory. Use it to test a format

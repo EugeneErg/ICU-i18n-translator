@@ -83,13 +83,22 @@ final class MarkupTest extends TestCase
     #[Test]
     public function aCodeIsOnePlaceholderWithItsContent(): void
     {
-        $memory = self::translator(['a' => 'Press <ph id="1">&lt;b&gt;</ph> now <x id="2"/><!-- c --><![CDATA[x]]>&nbsp;']);
+        $memory = self::translator(['a' => 'Press <ph id="1">&lt;b&gt;</ph> now <x id="2"/><!-- c -->&nbsp;']);
 
         $this->assertSame(
-            self::json(['a' => 'Нажмите <ph id="1">&lt;b&gt;</ph> сейчас <x id="2"/><!-- c --><![CDATA[x]]>&nbsp;']),
+            self::json(['a' => 'Нажмите <ph id="1">&lt;b&gt;</ph> сейчас <x id="2"/><!-- c -->&nbsp;']),
             $memory->translator->getFile('xml', 'm', 'ru'),
         );
-        $this->assertSame(['Press {0} now {1}{2}{3}{4}'], $memory->machine->requests);
+        $this->assertSame(['Press {0} now {1}{2}{3}'], $memory->machine->requests);
+    }
+
+    #[Test]
+    public function cdataIsWords(): void
+    {
+        $memory = self::translator(['a' => '<![CDATA[Click <b>here</b> & go]]>']);
+
+        $this->assertSame(self::json(['a' => 'Нажмите &lt;b&gt;здесь&lt;/b&gt; и вперёд']), $memory->translator->getFile('xml', 'm', 'ru'));
+        $this->assertSame(['Click <b>here</b> & go'], $memory->machine->requests, 'the tags in CDATA are text');
     }
 
     #[Test]

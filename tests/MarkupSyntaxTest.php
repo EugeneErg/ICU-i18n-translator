@@ -37,7 +37,7 @@ final class MarkupSyntaxTest extends TestCase
     public function wordsElementsAndCodes(): void
     {
         $this->assertSame(
-            ["Tom & Jerry {0}<{1}{2}{3}{4}{5}{6}\t"],
+            ["Tom & Jerry {0}<{1}{2}{3}{4}{5}<\t"],
             self::requests("Tom &amp; &#74;&#x65;rry <b class=\"x\" id=\"1\" >&lt;<br/></b >&nbsp;<!-- <b> --><?pi x?><![CDATA[<]]>\t"),
         );
     }
