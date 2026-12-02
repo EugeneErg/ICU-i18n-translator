@@ -206,8 +206,12 @@ final readonly class MarkupLexer
                 }
 
                 $next = $close + strlen($end);
+                $raw = substr($text, $position, $next - $position);
 
-                return [new MarkupToken(MarkupTokenKind::Code, substr($text, $position, $next - $position)), $next];
+                // CDATA is character data: words written without escapes
+                return [$start === '<![CDATA['
+                    ? new MarkupToken(MarkupTokenKind::Text, $raw, substr($raw, strlen($start), -strlen($end)))
+                    : new MarkupToken(MarkupTokenKind::Code, $raw), $next];
             }
         }
 

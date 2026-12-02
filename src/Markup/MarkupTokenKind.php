@@ -25,7 +25,7 @@ enum MarkupTokenKind
     case Close;
 
     /**
-     * what is not translated as a whole: an empty element, a code element with its content, an entity, a comment, CDATA.
+     * what is not translated as a whole: an empty element, a code element with its content, an entity of the format, a comment, a processing instruction.
      */
     case Code;
 }
