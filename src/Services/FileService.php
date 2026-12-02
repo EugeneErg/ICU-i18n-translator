@@ -20,6 +20,7 @@ use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnsupportedLanguagesException;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
+use EugeneErg\IcuI18nTranslator\ImportMode;
 use EugeneErg\IcuI18nTranslator\MergingFormatterInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
@@ -111,7 +112,7 @@ final readonly class FileService
      *
      * @throws TranslatorExceptionInterface
      */
-    public function importTranslations(string $format, string $name, string $content, string $locale, array $only = []): ImportResult
+    public function importTranslations(string $format, string $name, string $content, string $locale, array $only = [], ImportMode $mode = ImportMode::Manual): ImportResult
     {
         $file = $this->formatter($format)->parse($content, $locale);
         $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
@@ -121,7 +122,7 @@ final readonly class FileService
             $target = $this->locales->normalize($target);
 
             if ($only === [] || in_array($target, $only, true)) {
-                $result = $result->merge($this->importBranch($tree, $root->id, '', $target));
+                $result = $result->merge($this->importBranch($tree, $root->id, '', $target, $mode));
             }
         }
 
@@ -315,7 +316,7 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function importBranch(FilePathContainer $file, PathId $parentId, string $prefix, string $locale): ImportResult
+    private function importBranch(FilePathContainer $file, PathId $parentId, string $prefix, string $locale, ImportMode $mode = ImportMode::Manual): ImportResult
     {
         $result = new ImportResult();
 
@@ -327,12 +328,12 @@ final readonly class FileService
             if ($child instanceof FilePathContainer) {
                 $result = $path === null || $path->groupId !== null
                     ? $result->merge(new ImportResult(skipped: [$key => 'the file has no such object']))
-                    : $result->merge($this->importBranch($child, $path->id, $key . '.', $locale));
+                    : $result->merge($this->importBranch($child, $path->id, $key . '.', $locale, $mode));
 
                 continue;
             }
 
-            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage($path->groupId, $child->types, $locale);
+            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage($path->groupId, $child->types, $locale, $mode);
             $result = $result->merge($reason === null ? new ImportResult([$key]) : new ImportResult(skipped: [$key => $reason]));
         }
 
@@ -344,7 +345,7 @@ final readonly class FileService
      *
      * @throws TranslatorExceptionInterface
      */
-    private function importMessage(GroupId $groupId, Types $translation, string $locale): string|null
+    private function importMessage(GroupId $groupId, Types $translation, string $locale, ImportMode $mode): string|null
     {
         $group = $this->readGroups->find($groupId) ?? throw new GroupNotFoundException();
 
@@ -363,7 +364,7 @@ final readonly class FileService
 
         foreach ($slots as $slot => $types) {
             $slot = (string) $slot; // numeric slot keys come back as int array keys
-            $this->memory->replace($group, $slot, $types, $locale, $variants[SlotKey::base($slot)]);
+            $this->memory->import($group, $slot, $types, $locale, $variants[SlotKey::base($slot)], $mode);
         }
 
         return null;

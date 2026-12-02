@@ -7,6 +7,7 @@ namespace EugeneErg\IcuI18nTranslator\Translation;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
+use EugeneErg\IcuI18nTranslator\ImportMode;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
@@ -85,6 +86,27 @@ final readonly class TranslationMemory
         $translated = $this->variantTranslator->translate($variant, $group->locale, $locale, $group->context);
 
         return $this->link($group, $key, $translated, $locale, $source);
+    }
+
+    /**
+     * An imported translation of a slot, stored as $mode says who it is from.
+     */
+    public function import(Group $group, string $slot, Types $translated, string $locale, Types $sourceVariant, ImportMode $mode): Translate
+    {
+        $stored = $this->readTranslates->findByGroup(groupId: $group->id, key: $slot, locale: $locale);
+
+        if ($mode === ImportMode::Manual || ($mode === ImportMode::Changes && $stored?->pattern !== (string) $translated)) {
+            return $this->replace($group, $slot, $translated, $locale, $sourceVariant);
+        }
+
+        if ($mode === ImportMode::Changes || ($stored !== null && ($this->readTranslates->groupLinksByKey($group->id, $locale)[$slot] ?? null)?->sourceId === null)) {
+            return $stored; // the same text keeps who made it; a person's translation stays
+        }
+
+        $source = $this->source($group, SlotKey::base($slot), $sourceVariant);
+        $this->links->deleteByGroupId($group->id, $slot, $locale);
+
+        return $this->link($group, $slot, $translated, $locale, $source);
     }
 
     /**
