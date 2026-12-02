@@ -515,6 +515,15 @@ $translator->deleteMachineTranslations(null, 'ru');          // every message
 $translator->deleteMachineTranslations($group->id, 'ru');    // one message
 ```
 
+A person who checked machine translations approves them: they become manual, their texts stay, and refreshing no
+longer removes them (a corrected text is approved with `setTranslate()` or an import):
+
+```php
+$translator->approveMachineTranslations(null, 'ru');                // every message
+$translator->approveMachineTranslations($group->id, 'ru');          // one message
+$translator->approveMachineTranslations($group->id, 'ru', '1@plural:count=few');   // one form
+```
+
 ### Batch translation
 
 `getFile()` collects every variant of the file that is missing in the requested language and sends them
