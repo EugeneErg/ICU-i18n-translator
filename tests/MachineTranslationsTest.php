@@ -54,6 +54,19 @@ final class MachineTranslationsTest extends TestCase
     }
 
     #[Test]
+    public function readingBackAWrittenFileKeepsWhoMadeTheTexts(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $translator->addFile('json', 'm', '{"a":"Hello","b":"Bye"}', 'en');
+        $written = $translator->getFile('json', 'm', 'ru');
+        $translator->importTranslations('json', 'm', str_replace('Пока', 'До свидания', $written), 'ru');
+
+        $this->assertTrue($translator->getTranslates($this->group($store, 'Hello')->id, 'ru')[0]->machine, 'the same text: still the machine\'s');
+        $this->assertFalse($translator->getTranslates($this->group($store, 'Bye')->id, 'ru')[0]->machine, 'changed by a person');
+    }
+
+    #[Test]
     public function refreshingRemovesOnlyMachineTranslations(): void
     {
         $store = new InMemoryStore();

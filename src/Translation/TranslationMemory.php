@@ -93,6 +93,12 @@ final readonly class TranslationMemory
      */
     public function replace(Group $group, string $slot, Types $translated, string $locale, Types $sourceVariant): Translate
     {
+        $stored = $this->readTranslates->findByGroup(groupId: $group->id, key: $slot, locale: $locale);
+
+        if ($stored !== null && $stored->pattern === (string) $translated) {
+            return $stored; // the same text again: who made it does not change (a file written by the translator, read back)
+        }
+
         $this->source($group, SlotKey::base($slot), $sourceVariant);
         $this->links->deleteByGroupId($group->id, $slot, $locale);
         $translate = $this->store((string) $translated, $locale);
