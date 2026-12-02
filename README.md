@@ -234,6 +234,10 @@ final readonly class JsonFormatter implements FormatterInterface
   tells apart the same text (gettext `msgctxt`) and a `note` for a translator (`#.`, `<note>`, a catalog comment).
   The context becomes part of what the translation is stored under (`"<file context> / <message context>"`); the
   note is kept with the key, given to providers of whole messages and returned on export, so a format can write it.
+  On export `machine` says whether a provider made the translation (a form of it included): a format that has a
+  mark for it (PO `fuzzy`, an XLIFF or String Catalog state) writes it. On import that mark decides over the
+  `ImportMode`: `true` keeps the text a machine's, `false` makes it a person's — an editor that cleared the mark
+  approved it. `null`, the default, leaves it to the mode.
 - **Messages are always ICU.** How a file writes them is its `MessageSyntaxInterface`:
   `IcuSyntax` takes ICU as it is, `TextSyntax` is plain text in which `{` is a character, and packages add others
   (Laravel `:name` and `a|b`, printf `%1$s`).
@@ -506,6 +510,9 @@ overwrite a manual translation.
 | `Manual` (default) | manual, all of them: the same text too — importing approves it |
 | `Changes` | manual where they differ from the stored text; the same text keeps who made it (a file the translator wrote, read back) |
 | `Machine` | machine translations (another tool's); manual ones stay |
+
+A file whose format marks machine translations (`Message::$machine`) decides by its marks, message by message; the
+mode applies to the messages it leaves unmarked.
 
 To refresh machine translations — after switching to a better provider, say — remove them; manual ones stay
 and the removed ones are translated again when requested:

@@ -333,7 +333,17 @@ final readonly class FileService
                 continue;
             }
 
-            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage($path->groupId, $child->types, $locale, $mode);
+            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage(
+                $path->groupId,
+                $child->types,
+                $locale,
+                // what the file says of the message decides over the mode: a cleared mark approves
+                match ($child->machine) {
+                    true => ImportMode::Machine,
+                    false => ImportMode::Manual,
+                    null => $mode,
+                },
+            );
             $result = $result->merge($reason === null ? new ImportResult([$key]) : new ImportResult(skipped: [$key => $reason]));
         }
 
@@ -463,20 +473,38 @@ final readonly class FileService
      */
     private function loadMessage(Path $path, string $locale): Message
     {
-        return new Message($this->loadTypes($path, $locale), note: $path->note);
-    }
-
-    /**
-     * @throws TranslatorExceptionInterface
-     */
-    private function loadTypes(Path $path, string $locale): Types
-    {
         $group = $path->groupId === null ? null : $this->readGroups->find($path->groupId);
 
         if ($group === null) {
             throw new GroupNotFoundException();
         }
 
+        return new Message($this->loadTypes($group, $locale), note: $path->note, machine: $this->machine($group, $locale));
+    }
+
+    /**
+     * Whether a provider made the message in $locale, or a form of it; null for the message itself.
+     */
+    private function machine(Group $group, string $locale): bool|null
+    {
+        if ($group->locale === $locale) {
+            return null;
+        }
+
+        foreach ($this->readTranslates->groupLinksByKey($group->id, $locale) as $link) {
+            if ($link->sourceId !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @throws TranslatorExceptionInterface
+     */
+    private function loadTypes(Group $group, string $locale): Types
+    {
         $types = $this->icu->parse($group->originalPattern);
 
         if ($group->locale === $locale) {
