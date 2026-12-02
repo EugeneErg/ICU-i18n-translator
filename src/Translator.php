@@ -170,17 +170,26 @@ readonly class Translator
      * plural forms of the language included, and the messages stay unchanged.
      *
      * @param list<string> $only the languages to take from a file of several (a String Catalog); all when empty
+     * @param ImportMode $mode who the texts are from: a person (approves even the same text), a person where
+     *                         they differ from the stored ones (a written file read back), or a machine
      *
      * @throws TranslatorExceptionInterface
      */
-    public function importTranslations(string $format, string $name, string $content, string $locale, array $only = []): ImportResult
-    {
+    public function importTranslations(
+        string $format,
+        string $name,
+        string $content,
+        string $locale,
+        array $only = [],
+        ImportMode $mode = ImportMode::Manual,
+    ): ImportResult {
         return $this->files->importTranslations(
             $format,
             $name,
             $content,
             $this->locales->normalize($locale),
             array_map($this->locales->normalize(...), $only),
+            $mode,
         );
     }
 

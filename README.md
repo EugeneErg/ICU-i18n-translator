@@ -497,9 +497,15 @@ $translator = new Translator(
 `getTranslates()` tells who made each translation: `machine: true` for providers, `false` for translations
 written with `setTranslate()` or imported with `importTranslations()` (and for the message
 itself), `null` when the slot has no own translation. Providers only fill empty slots, so they never
-overwrite a manual translation. Importing a text that is already stored changes nothing: a file the translator
-wrote and that is read back keeps its machine translations machine ones; only the texts a person changed become
-manual.
+overwrite a manual translation.
+
+`importTranslations()` says who the imported texts are from with `mode:`:
+
+| `ImportMode` | Imported texts become |
+|---|---|
+| `Manual` (default) | manual, all of them: the same text too — importing approves it |
+| `Changes` | manual where they differ from the stored text; the same text keeps who made it (a file the translator wrote, read back) |
+| `Machine` | machine translations (another tool's); manual ones stay |
 
 To refresh machine translations — after switching to a better provider, say — remove them; manual ones stay
 and the removed ones are translated again when requested:

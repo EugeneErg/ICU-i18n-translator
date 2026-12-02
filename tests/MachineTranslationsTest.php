@@ -6,7 +6,9 @@ namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
+use EugeneErg\IcuI18nTranslator\ImportMode;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
+use EugeneErg\IcuI18nTranslator\Translator;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -54,16 +56,50 @@ final class MachineTranslationsTest extends TestCase
     }
 
     #[Test]
-    public function readingBackAWrittenFileKeepsWhoMadeTheTexts(): void
+    public function importingTheSameTextApprovesIt(): void
+    {
+        [$translator, $hello, $bye, $written] = $this->written();
+        $translator->importTranslations('json', 'm', $written, 'ru');
+
+        $this->assertFalse($translator->getTranslates($hello, 'ru')[0]->machine);
+        $this->assertFalse($translator->getTranslates($bye, 'ru')[0]->machine);
+    }
+
+    #[Test]
+    public function importingChangesMakesManualOnlyWhatChanged(): void
+    {
+        [$translator, $hello, $bye, $written] = $this->written();
+        $translator->importTranslations('json', 'm', str_replace('Пока', 'До свидания', $written), 'ru', mode: ImportMode::Changes);
+
+        $this->assertTrue($translator->getTranslates($hello, 'ru')[0]->machine, 'the same text keeps who made it');
+        $this->assertFalse($translator->getTranslates($bye, 'ru')[0]->machine);
+        $this->assertSame('До свидания', $translator->getTranslates($bye, 'ru')[0]->pattern);
+    }
+
+    #[Test]
+    public function machineImportsStayMachineAndKeepWhatAPersonWrote(): void
+    {
+        [$translator, $hello, $bye] = $this->written();
+        $translator->setTranslate($bye, '0', 'ru', 'До встречи');
+        $translator->importTranslations('json', 'm', '{"a":"Здравствуй","b":"Бывай"}', 'ru', mode: ImportMode::Machine);
+
+        $this->assertSame('Здравствуй', $translator->getTranslates($hello, 'ru')[0]->pattern, 'a machine text is replaced');
+        $this->assertTrue($translator->getTranslates($hello, 'ru')[0]->machine);
+        $this->assertSame('До встречи', $translator->getTranslates($bye, 'ru')[0]->pattern, 'a person\'s stays');
+        $this->assertFalse($translator->getTranslates($bye, 'ru')[0]->machine);
+    }
+
+    #[Test]
+    public function machineImportsFillEmptySlots(): void
     {
         $store = new InMemoryStore();
-        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
-        $translator->addFile('json', 'm', '{"a":"Hello","b":"Bye"}', 'en');
-        $written = $translator->getFile('json', 'm', 'ru');
-        $translator->importTranslations('json', 'm', str_replace('Пока', 'До свидания', $written), 'ru');
+        $translator = (new TranslatorFactory([], $store))->translator;
+        $translator->addFile('json', 'm', '{"a":"Hello"}', 'en');
+        $translator->importTranslations('json', 'm', '{"a":"Привет"}', 'ru', mode: ImportMode::Machine);
 
-        $this->assertTrue($translator->getTranslates($this->group($store, 'Hello')->id, 'ru')[0]->machine, 'the same text: still the machine\'s');
-        $this->assertFalse($translator->getTranslates($this->group($store, 'Bye')->id, 'ru')[0]->machine, 'changed by a person');
+        $translate = $translator->getTranslates($this->group($store, 'Hello')->id, 'ru')[0];
+        $this->assertSame('Привет', $translate->pattern);
+        $this->assertTrue($translate->machine);
     }
 
     #[Test]
@@ -120,6 +156,21 @@ final class MachineTranslationsTest extends TestCase
         $translator->getFile('json', 'm', 'ru');
 
         $this->assertSame(501, $translator->deleteMachineTranslations(null, 'ru'));
+    }
+
+    /**
+     * A file "a": Hello, "b": Bye written in Russian by the provider.
+     *
+     * @return array{Translator, GroupId, GroupId, string}
+     */
+    private function written(): array
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $translator->addFile('json', 'm', '{"a":"Hello","b":"Bye"}', 'en');
+        $written = $translator->getFile('json', 'm', 'ru');
+
+        return [$translator, $this->group($store, 'Hello')->id, $this->group($store, 'Bye')->id, $written];
     }
 
     private function group(InMemoryStore $store, string $pattern): Group
