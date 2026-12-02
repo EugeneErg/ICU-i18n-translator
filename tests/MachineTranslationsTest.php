@@ -103,6 +103,37 @@ final class MachineTranslationsTest extends TestCase
     }
 
     #[Test]
+    public function approvedTranslationsBecomeManualAndKeepTheirTexts(): void
+    {
+        [$translator, $hello, $bye] = $this->written();
+
+        $this->assertSame(1, $translator->approveMachineTranslations($hello, 'RU'));
+        $this->assertSame(0, $translator->approveMachineTranslations($hello, 'ru'), 'nothing left to approve');
+        $this->assertSame(0, $translator->approveMachineTranslations($hello, 'en'), 'the message itself');
+
+        $this->assertSame('Привет', $translator->getTranslates($hello, 'ru')[0]->pattern);
+        $this->assertFalse($translator->getTranslates($hello, 'ru')[0]->machine);
+        $this->assertTrue($translator->getTranslates($bye, 'ru')[0]->machine);
+        $this->assertSame(1, $translator->deleteMachineTranslations(null, 'ru'), 'only "Bye" goes');
+    }
+
+    #[Test]
+    public function approvingEverythingOrOneSlot(): void
+    {
+        $store = new InMemoryStore();
+        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
+        $translator->addFile('json', 'm', '{"p":"' . self::POSTS . '","b":"Bye"}', 'en');
+        $translator->getFile('json', 'm', 'ru');
+        $posts = $this->group($store, self::POSTS)->id;
+
+        $this->assertSame(1, $translator->approveMachineTranslations($posts, 'ru', '0'));
+        $this->assertFalse($translator->getTranslates($posts, 'ru')[0]->machine);
+        $this->assertTrue($translator->getTranslates($posts, 'ru')[1]->machine);
+        $this->assertSame(2, $translator->approveMachineTranslations(null, 'ru'), 'the other form and "Bye"');
+        $this->assertSame(0, $translator->deleteMachineTranslations(null, 'ru'));
+    }
+
+    #[Test]
     public function refreshingRemovesOnlyMachineTranslations(): void
     {
         $store = new InMemoryStore();

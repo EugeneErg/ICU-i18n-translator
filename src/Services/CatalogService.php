@@ -146,6 +146,28 @@ final readonly class CatalogService
      *
      * @return int number of removed translations
      */
+    public function approveMachineTranslations(GroupId|null $groupId, string $locale, string|null $key = null): int
+    {
+        $approved = 0;
+
+        foreach ($groupId === null ? $this->allGroups() : [$this->group($groupId)] as $group) {
+            if ($group->locale === $locale) {
+                continue;
+            }
+
+            foreach ($this->readTranslates->groupLinksByKey($group->id, $locale) as $link) {
+                if ($link->sourceId !== null && ($key === null || $link->key === $key)) {
+                    // the same translate, linked without a source: a person's from now on
+                    $this->links->deleteByGroupId($group->id, $link->key, $locale);
+                    $this->links->create(groupId: $group->id, translateId: $link->translateId, key: $link->key);
+                    ++$approved;
+                }
+            }
+        }
+
+        return $approved;
+    }
+
     public function deleteMachineTranslations(GroupId|null $groupId, string $locale): int
     {
         $removed = 0;

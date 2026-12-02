@@ -254,6 +254,21 @@ readonly class Translator
     }
 
     /**
+     * Approves machine translations into $locale: they become a person's, their texts stay.
+     * Of one group, or of every group when $groupId is null; of one slot when $key is given
+     * ("0", "1@plural:count=few", as getTranslates() names them). Approved translations are
+     * no longer removed by deleteMachineTranslations().
+     *
+     * @return int number of approved translations
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function approveMachineTranslations(GroupId|null $groupId, string $locale, string|null $key = null): int
+    {
+        return $this->catalog->approveMachineTranslations($groupId, $this->locales->normalize($locale), $key);
+    }
+
+    /**
      * Removes machine translations into $locale of one group, or of every group when
      * $groupId is null; translations written or imported by people stay. The removed
      * ones are translated again when requested.
