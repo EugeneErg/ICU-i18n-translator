@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
+use EugeneErg\ICUMessageFormatParser\Assembler\CasesAssemblerInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\AbstractPluralSelect;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\AbstractSelect;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
@@ -72,9 +73,9 @@ final readonly class IcuMessages
         return $this->parser->typesToCases($types);
     }
 
-    public function assemble(Cases $cases): Types
+    public function assemble(Cases $cases, CasesAssemblerInterface|null $assembler = null): Types
     {
-        return $this->parser->casesToTypes($cases);
+        return $this->parser->casesToTypes($cases, $assembler);
     }
 
     /**

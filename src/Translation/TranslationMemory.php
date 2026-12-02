@@ -8,6 +8,7 @@ use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\ImportMode;
+use EugeneErg\IcuI18nTranslator\Markup\Markup;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
@@ -67,9 +68,11 @@ final readonly class TranslationMemory
      * The variant in $locale: stored, or machine translated and stored.
      * The language of the group itself is never sent to a provider.
      *
+     * @param Markup|null $markup the markup of the text, when it is XML
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function variant(Group $group, string $key, Types $variant, string $locale): Translate
+    public function variant(Group $group, string $key, Types $variant, string $locale, Markup|null $markup = null): Translate
     {
         $source = $this->source($group, $key, $variant);
 
@@ -83,7 +86,7 @@ final readonly class TranslationMemory
             return $existing;
         }
 
-        $translated = $this->variantTranslator->translate($variant, $group->locale, $locale, $group->context);
+        $translated = $this->variantTranslator->translate($variant, $group->locale, $locale, $group->context, $markup);
 
         return $this->link($group, $key, $translated, $locale, $source);
     }
@@ -128,10 +131,11 @@ final readonly class TranslationMemory
      * language and context, and the same text is sent only once.
      *
      * @param list<array{group: Group, key: string, variant: Types}> $items
+     * @param Markup|null $markup the markup of the texts, when they are XML
      *
      * @throws TranslatorExceptionInterface
      */
-    public function translateMissing(array $items, string $locale): void
+    public function translateMissing(array $items, string $locale, Markup|null $markup = null): void
     {
         $buckets = [];
 
@@ -152,7 +156,7 @@ final readonly class TranslationMemory
             $texts = array_keys($bucket['texts']);
             $translated = array_combine(
                 $texts,
-                $this->variantTranslator->translateMany(array_values($bucket['texts']), $bucket['fromLocale'], $locale, $bucket['context']),
+                $this->variantTranslator->translateMany(array_values($bucket['texts']), $bucket['fromLocale'], $locale, $bucket['context'], $markup),
             );
 
             foreach ($bucket['items'] as $item) {

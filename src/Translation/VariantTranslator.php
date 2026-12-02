@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Translation;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
+use EugeneErg\IcuI18nTranslator\Exceptions\MalformedMarkupException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
+use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
+use EugeneErg\IcuI18nTranslator\Markup\Markup;
+use EugeneErg\IcuI18nTranslator\Markup\MarkupCode;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Pattern;
@@ -13,10 +17,15 @@ use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Text;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 
 use function count;
+use function is_string;
 
 /**
  * Translates one flat variant: plain text goes to the providers, every ICU argument
  * is replaced by a numbered placeholder that the providers must give back.
+ *
+ * In a text with markup every tag and code is a placeholder too: providers see the
+ * words only, and a translation is taken when each piece of markup comes back once
+ * and the elements still nest.
  *
  * @internal
  */
@@ -25,15 +34,59 @@ final readonly class VariantTranslator
     public function __construct(
         private ProviderChain $providers,
         private IcuMessages $icu,
+        private MarkedText $marked = new MarkedText(),
     ) {
+    }
+
+    /**
+     * Each piece of markup comes back once, and the elements nest.
+     *
+     * @param list<string|Variable> $translated
+     * @param array<int, ICUTypeInterface|MarkupCode> $pieces
+     *
+     * @throws MalformedMarkupException
+     */
+    private static function accept(array $translated, array $pieces): void
+    {
+        $codes = [];
+        $seen = [];
+
+        foreach ($translated as $item) {
+            if ($item instanceof Variable && $pieces[$item->value] instanceof MarkupCode) {
+                if (isset($seen[$item->value])) {
+                    throw new MalformedMarkupException('The translation repeats a piece of markup.');
+                }
+
+                $seen[$item->value] = true;
+                $codes[] = $pieces[$item->value];
+            }
+        }
+
+        if (!MarkedText::nests($codes)) {
+            throw new MalformedMarkupException('The translation breaks the nesting of the markup.');
+        }
+    }
+
+    /**
+     * @return list<ICUTypeInterface|string>
+     */
+    private static function plain(Types $variant): array
+    {
+        $result = [];
+
+        foreach ($variant->types as $type) {
+            $result[] = $type instanceof Pattern || $type instanceof Text ? $type->value : $type;
+        }
+
+        return $result;
     }
 
     /**
      * @throws TranslatorExceptionInterface
      */
-    public function translate(Types $variant, string $fromLocale, string $toLocale, string|null $context): Types
+    public function translate(Types $variant, string $fromLocale, string $toLocale, string|null $context, Markup|null $markup = null): Types
     {
-        return $this->translateMany([$variant], $fromLocale, $toLocale, $context)[0];
+        return $this->translateMany([$variant], $fromLocale, $toLocale, $context, $markup)[0];
     }
 
     /**
@@ -45,21 +98,24 @@ final readonly class VariantTranslator
      *
      * @throws TranslatorExceptionInterface
      */
-    public function translateMany(array $variants, string $fromLocale, string $toLocale, string|null $context): array
+    public function translateMany(array $variants, string $fromLocale, string $toLocale, string|null $context, Markup|null $markup = null): array
     {
         $patterns = [];
-        $arguments = [];
+        $pieces = [];
 
         foreach ($variants as $variant) {
-            [$pattern, $argument] = $this->split($variant);
+            [$pattern, $piece] = $this->split($variant, $markup);
             $patterns[] = $pattern;
-            $arguments[] = $argument;
+            $pieces[] = $piece;
         }
 
         $result = [];
+        $accept = static function (int $index, array $translated) use ($pieces): void {
+            self::accept($translated, $pieces[$index]);
+        };
 
-        foreach ($this->providers->translateMany($patterns, $fromLocale, $toLocale, $context) as $index => $translated) {
-            $result[] = $this->join($translated, $arguments[$index]);
+        foreach ($this->providers->translateMany($patterns, $fromLocale, $toLocale, $context, $accept) as $index => $translated) {
+            $result[] = $this->join($translated, $pieces[$index], $markup);
         }
 
         return $result;
@@ -72,24 +128,27 @@ final readonly class VariantTranslator
      */
     public function translateWithDetect(Types $variant, string $toLocale, string|null $context): array
     {
-        [$pattern, $arguments] = $this->split($variant);
+        [$pattern, $pieces] = $this->split($variant, null);
         $translated = $this->providers->translateWithDetect($pattern, $toLocale, $context);
 
-        return [$translated->locale, $this->join(array_values($translated->pattern), $arguments)];
+        return [$translated->locale, $this->join(array_values($translated->pattern), $pieces, null)];
     }
 
     /**
-     * @return array{list<string|Variable>, array<int, ICUTypeInterface>}
+     * @return array{list<string|Variable>, array<int, ICUTypeInterface|MarkupCode>}
+     *
+     * @throws TranslatorExceptionInterface
      */
-    private function split(Types $variant): array
+    private function split(Types $variant, Markup|null $markup): array
     {
+        $segments = $markup === null ? self::plain($variant) : $this->marked->segments($variant, $markup);
         $pattern = [];
-        $arguments = [];
+        $pieces = [];
         $text = '';
 
-        foreach ($variant->types as $type) {
-            if ($type instanceof Pattern || $type instanceof Text) {
-                $text .= $type->value;
+        foreach ($segments as $segment) {
+            if (is_string($segment)) {
+                $text .= $segment;
 
                 continue;
             }
@@ -99,8 +158,8 @@ final readonly class VariantTranslator
                 $text = '';
             }
 
-            $index = count($arguments);
-            $arguments[$index] = $type;
+            $index = count($pieces);
+            $pieces[$index] = $segment;
             $pattern[] = new Variable($index);
         }
 
@@ -108,23 +167,27 @@ final readonly class VariantTranslator
             $pattern[] = $text;
         }
 
-        return [$pattern, $arguments];
+        return [$pattern, $pieces];
     }
 
     /**
      * @param list<string|Variable> $pattern placeholders are already checked by the provider chain
-     * @param array<int, ICUTypeInterface> $arguments
+     * @param array<int, ICUTypeInterface|MarkupCode> $pieces
      */
-    private function join(array $pattern, array $arguments): Types
+    private function join(array $pattern, array $pieces, Markup|null $markup): Types
     {
         $result = [];
 
         foreach ($pattern as $item) {
-            if ($item instanceof Variable) {
-                $result[] = $arguments[$item->value];
-            } else {
-                array_push($result, ...$this->icu->parse($this->icu->quote($item))->types);
+            if (!$item instanceof Variable) {
+                $words = $markup === null ? $item : MarkedText::escape($item);
+                array_push($result, ...$this->icu->parse($this->icu->quote($words))->types);
+
+                continue;
             }
+
+            $piece = $pieces[$item->value];
+            array_push($result, ...($piece instanceof MarkupCode ? $piece->types : [$piece]));
         }
 
         return (new Types($result))->normalize();

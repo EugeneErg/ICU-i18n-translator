@@ -21,6 +21,9 @@ use EugeneErg\IcuI18nTranslator\Exceptions\UnsupportedLanguagesException;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\IcuI18nTranslator\ImportMode;
+use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
+use EugeneErg\IcuI18nTranslator\Markup\Markup;
+use EugeneErg\IcuI18nTranslator\MarkupFormatterInterface;
 use EugeneErg\IcuI18nTranslator\MergingFormatterInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
@@ -34,6 +37,7 @@ use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
+use EugeneErg\ICUMessageFormatParser\Assembler\TreeCasesAssembler;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 
@@ -69,7 +73,13 @@ final readonly class FileService
         private MessageChain $messageChain,
         private array $formatters,
         private LocaleNormalizer $locales = new LocaleNormalizer(),
+        private MarkedText $marked = new MarkedText(),
     ) {
+    }
+
+    private static function markup(FormatterInterface $formatter): Markup|null
+    {
+        return $formatter instanceof MarkupFormatterInterface ? $formatter->markup() : null;
     }
 
     /**
@@ -90,14 +100,16 @@ final readonly class FileService
      */
     public function addFile(string $format, string $name, string $content, string $locale, string|null $context): ImportResult
     {
-        $file = $this->formatter($format)->parse($content, $locale);
+        $formatter = $this->formatter($format);
+        $markup = self::markup($formatter);
+        $file = $formatter->parse($content, $locale);
         $sourceLocale = $this->locales->normalize($file->sourceLocale);
         $source = $file->source() ?? throw new SourceLanguageMissingException($file->sourceLocale);
-        $result = $this->saveBranch($source, $name, $sourceLocale, $context, null, '');
+        $result = $this->saveBranch($source, $name, $sourceLocale, $context, null, '', $markup);
         $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
 
         foreach ($file->translations() as $target => $tree) {
-            $result = $result->merge($this->importBranch($tree, $root->id, '', $this->locales->normalize($target)));
+            $result = $result->merge($this->importBranch($tree, $root->id, '', $this->locales->normalize($target), $markup));
         }
 
         return $result;
@@ -114,7 +126,8 @@ final readonly class FileService
      */
     public function importTranslations(string $format, string $name, string $content, string $locale, array $only = [], ImportMode $mode = ImportMode::Manual): ImportResult
     {
-        $file = $this->formatter($format)->parse($content, $locale);
+        $formatter = $this->formatter($format);
+        $file = $formatter->parse($content, $locale);
         $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
         $result = new ImportResult();
 
@@ -122,7 +135,7 @@ final readonly class FileService
             $target = $this->locales->normalize($target);
 
             if ($only === [] || in_array($target, $only, true)) {
-                $result = $result->merge($this->importBranch($tree, $root->id, '', $target, $mode));
+                $result = $result->merge($this->importBranch($tree, $root->id, '', $target, self::markup($formatter), $mode));
             }
         }
 
@@ -232,6 +245,7 @@ final readonly class FileService
 
         $sourceLocale = $this->sourceLocale($root->id) ?? $locales[0] ?? throw new UnsupportedLanguagesException($languages, $locales);
         $wanted = $languages === FileLanguages::One ? $locales : array_values(array_unique([$sourceLocale, ...$locales]));
+        $markup = self::markup($formatter);
         $trees = [];
 
         foreach ($wanted as $locale) {
@@ -240,11 +254,11 @@ final readonly class FileService
                 $notes = [];
                 $this->collectVariants($root->id, $locale, $items, $notes);
                 // whole messages first; the variants no provider of them translated go one by one
-                $this->messageChain->translate(array_column($items, 'group'), $locale, $notes);
-                $this->memory->translateMissing($items, $locale);
+                $this->messageChain->translate(array_column($items, 'group'), $locale, $notes, $markup);
+                $this->memory->translateMissing($items, $locale, $markup);
             }
 
-            $trees[$locale] = $this->loadBranch($root->id, $locale);
+            $trees[$locale] = $this->loadBranch($root->id, $locale, $markup);
         }
 
         return new TranslationFile($sourceLocale, $trees);
@@ -279,8 +293,15 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function saveBranch(FilePathContainer $file, string $name, string $locale, string|null $context, PathId|null $parentId, string $prefix): ImportResult
-    {
+    private function saveBranch(
+        FilePathContainer $file,
+        string $name,
+        string $locale,
+        string|null $context,
+        PathId|null $parentId,
+        string $prefix,
+        Markup|null $markup,
+    ): ImportResult {
         $result = new ImportResult();
         $path = $this->find($name, $parentId);
 
@@ -297,10 +318,18 @@ final readonly class FileService
             $present[$value] = true;
 
             if ($child instanceof FilePathContainer) {
-                $result = $result->merge($this->saveBranch($child, $value, $locale, $context, $path->id, $prefix . $value . '.'));
-            } else {
+                $result = $result->merge($this->saveBranch($child, $value, $locale, $context, $path->id, $prefix . $value . '.', $markup));
+
+                continue;
+            }
+
+            $reason = $markup === null ? null : $this->malformed($child->types, $markup);
+
+            if ($reason === null) {
                 $this->saveMessage($child, $value, $locale, $context, $path->id);
                 $result = $result->merge(new ImportResult([$prefix . $value]));
+            } else {
+                $result = $result->merge(new ImportResult(skipped: [$prefix . $value => $reason])); // the stored message stays
             }
         }
 
@@ -316,8 +345,14 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function importBranch(FilePathContainer $file, PathId $parentId, string $prefix, string $locale, ImportMode $mode = ImportMode::Manual): ImportResult
-    {
+    private function importBranch(
+        FilePathContainer $file,
+        PathId $parentId,
+        string $prefix,
+        string $locale,
+        Markup|null $markup,
+        ImportMode $mode = ImportMode::Manual,
+    ): ImportResult {
         $result = new ImportResult();
 
         foreach ($file->children as $value => $child) {
@@ -328,7 +363,7 @@ final readonly class FileService
             if ($child instanceof FilePathContainer) {
                 $result = $path === null || $path->groupId !== null
                     ? $result->merge(new ImportResult(skipped: [$key => 'the file has no such object']))
-                    : $result->merge($this->importBranch($child, $path->id, $key . '.', $locale, $mode));
+                    : $result->merge($this->importBranch($child, $path->id, $key . '.', $locale, $markup, $mode));
 
                 continue;
             }
@@ -343,6 +378,7 @@ final readonly class FileService
                     false => ImportMode::Manual,
                     null => $mode,
                 },
+                $markup,
             );
             $result = $result->merge($reason === null ? new ImportResult([$key]) : new ImportResult(skipped: [$key => $reason]));
         }
@@ -355,7 +391,7 @@ final readonly class FileService
      *
      * @throws TranslatorExceptionInterface
      */
-    private function importMessage(GroupId $groupId, Types $translation, string $locale, ImportMode $mode): string|null
+    private function importMessage(GroupId $groupId, Types $translation, string $locale, ImportMode $mode, Markup|null $markup): string|null
     {
         $group = $this->readGroups->find($groupId) ?? throw new GroupNotFoundException();
 
@@ -372,9 +408,41 @@ final readonly class FileService
 
         $variants = $this->icu->cases($original)->types;
 
+        if ($markup !== null) {
+            foreach ($slots as $slot => $types) {
+                $reason = $this->marked->difference($variants[SlotKey::base((string) $slot)], $types, $markup);
+
+                if ($reason !== null) {
+                    return $reason; // nothing of the message is stored
+                }
+            }
+        }
+
         foreach ($slots as $slot => $types) {
             $slot = (string) $slot; // numeric slot keys come back as int array keys
             $this->memory->import($group, $slot, $types, $locale, $variants[SlotKey::base($slot)], $mode);
+        }
+
+        return null;
+    }
+
+    /**
+     * Why a message of a file with markup is not well formed, or null when it is.
+     */
+    private function malformed(Types $message, Markup $markup): string|null
+    {
+        $reason = $this->marked->malformation($message, $markup);
+
+        if ($reason !== null) {
+            return 'the message is not well-formed markup: ' . $reason;
+        }
+
+        foreach ($this->icu->cases($message)->types as $variant) {
+            $reason = $this->marked->difference($variant, $variant, $markup);
+
+            if ($reason !== null) {
+                return $reason;
+            }
         }
 
         return null;
@@ -455,14 +523,14 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function loadBranch(PathId $pathId, string $locale): FilePathContainer
+    private function loadBranch(PathId $pathId, string $locale, Markup|null $markup): FilePathContainer
     {
         $children = [];
 
         foreach ($this->readPaths->listByParentId($pathId) as $path) {
             $children[$path->value] = $path->groupId === null
-                ? $this->loadBranch($path->id, $locale)
-                : $this->loadMessage($path, $locale);
+                ? $this->loadBranch($path->id, $locale, $markup)
+                : $this->loadMessage($path, $locale, $markup);
         }
 
         return new FilePathContainer(children: $children);
@@ -471,7 +539,7 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function loadMessage(Path $path, string $locale): Message
+    private function loadMessage(Path $path, string $locale, Markup|null $markup): Message
     {
         $group = $path->groupId === null ? null : $this->readGroups->find($path->groupId);
 
@@ -479,7 +547,7 @@ final readonly class FileService
             throw new GroupNotFoundException();
         }
 
-        return new Message($this->loadTypes($group, $locale), note: $path->note, machine: $this->machine($group, $locale));
+        return new Message($this->loadTypes($group, $locale, $markup), note: $path->note, machine: $this->machine($group, $locale));
     }
 
     /**
@@ -503,7 +571,7 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function loadTypes(Group $group, string $locale): Types
+    private function loadTypes(Group $group, string $locale, Markup|null $markup): Types
     {
         $types = $this->icu->parse($group->originalPattern);
 
@@ -516,7 +584,7 @@ final readonly class FileService
 
         foreach ($cases->types as $key => $variant) {
             $key = (string) $key; // variant keys are numeric, repositories take strings
-            $stored[$key] ??= $this->memory->variant($group, $key, $variant, $locale);
+            $stored[$key] ??= $this->memory->variant($group, $key, $variant, $locale, $markup);
         }
 
         $variator = $this->localeVariator->forLocale($cases->variator, $locale);
@@ -532,6 +600,13 @@ final readonly class FileService
             }
         }
 
-        return $this->icu->assemble(new Cases(types: $variants, variator: $variator));
+        $cases = new Cases(types: $variants, variator: $variator);
+        $message = $this->icu->assemble($cases);
+
+        // the shortest form may share a start tag between variants and leave the end tags in
+        // them; then every variant stands whole under its selectors
+        return $markup === null || $this->marked->wellFormed($message, $markup)
+            ? $message
+            : $this->icu->assemble($cases, new TreeCasesAssembler());
     }
 }

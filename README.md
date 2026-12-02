@@ -246,6 +246,15 @@ final readonly class JsonFormatter implements FormatterInterface
 - **A format whose files hold more than texts** (comments, states, other languages) implements
   `MergingFormatterInterface::formatOver(TranslationFile $file, string $base)`: it writes the texts into the file as
   it is now and keeps the rest. `updateFile()` uses it.
+- **A format whose texts are XML** (XLIFF, Android resources) implements `MarkupFormatterInterface::markup()`:
+  inline elements and entities stay in the message (`Click <g id="1">here</g> &amp; go`), and the translator keeps
+  them intact. Providers of texts see only the words — every tag is a placeholder they must give back once, in an
+  order in which the elements still nest (`Click {0}here{1} & go`); a provider that breaks them is skipped like one
+  that loses an ICU argument. A whole-message answer or an imported translation is stored only with the same tags
+  and codes, well formed; otherwise the message is skipped with the reason. Elements named in `Markup::$codes`
+  are codes with their content (XLIFF `<ph>`, Android `<xliff:g>`). A message of such a file must be well-formed
+  XML itself, and is given back so: when the shortest form would share a start tag between plural variants, every
+  variant stands whole. Messages from code (`translateMessage()`) and `setTranslate()` are not checked.
 - **`Testing\InMemoryTranslator`** runs the whole import and export path in memory. Use it to test a format
   against the real translator, not only on its own.
 
@@ -639,6 +648,7 @@ All exceptions implement `TranslatorExceptionInterface`:
 | `UnexpectedTranslateDirectionException` | No registered translator supports the requested locale pair |
 | `TranslationFailedException` | Every translator supporting the locale pair failed (last error in `getPrevious()`) |
 | `LostPlaceholderException` | A translator dropped or invented an argument placeholder (reported as the cause of `TranslationFailedException`) |
+| `MalformedMarkupException` | A translator repeated a tag or broke the nesting of the markup (the cause of `TranslationFailedException`); a subclass of `IncorrectTransferPatternException` |
 | `InvalidLocaleException` | An empty or malformed locale |
 | `InvalidPaginationException` | `getGroups()`/`getFiles()` called with a page or page size below 1 |
 | `UnsupportedLanguagesException` | `getFile()` asked for more languages than the format holds, or for none |
@@ -665,7 +675,8 @@ Translator                          facade, public API (constructor and methods 
 ├── Services\CatalogService         getGroups() / getTranslates() / setTranslate() / delete…()
 │
 ├── Translation\TranslationMemory   stored translations of variants: reuse or translate and store
-├── Translation\VariantTranslator   one variant → providers, ICU arguments as checked placeholders
+├── Translation\VariantTranslator   one variant → providers, ICU arguments and tags as checked placeholders
+├── Markup\MarkedText               XML markup of messages: words and tags, the same tags in a translation
 ├── Translation\ProviderChain       TranslatorInterface[] in order, with fallback, batches (BatchTranslatorInterface)
 ├── Translation\MessageChain        MessageTranslatorInterface[]: whole messages, checked, before the variants
 ├── Plural\LocaleVariator           plural form slots of the target language (PluralRules, SlotKey)
@@ -673,6 +684,7 @@ Translator                          facade, public API (constructor and methods 
 ├── Services\LocaleNormalizer       one spelling per locale
 │
 ├── FormatterInterface[]            file formats: structure (JSON, YAML, XLIFF…) + MessageSyntaxInterface
+│                                   (+ MarkupFormatterInterface for XML texts)
 ├── TranslatorInterface[]           external API adapters (DeepL, Google, OpenAI, …)
 ├── MessageTranslatorInterface[]    providers of whole ICU messages (language models)
 └── 7 repository interfaces         your storage layer

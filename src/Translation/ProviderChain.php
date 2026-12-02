@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\IcuI18nTranslator\Translation;
 
+use Closure;
 use EugeneErg\IcuI18nTranslator\BatchTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\Exceptions\LostPlaceholderException;
@@ -16,9 +17,10 @@ use Exception;
 use function count;
 
 /**
- * Asks the translation providers in order. A provider that fails or changes the
- * argument placeholders is skipped and the next one able to translate is tried —
- * for every text separately, so one bad text of a batch does not discard the rest.
+ * Asks the translation providers in order. A provider that fails, changes the
+ * argument placeholders or gives what the caller does not accept is skipped and the
+ * next one able to translate is tried — for every text separately, so one bad text
+ * of a batch does not discard the rest.
  *
  * @internal
  */
@@ -98,12 +100,13 @@ final readonly class ProviderChain
 
     /**
      * @param list<list<string|Variable>> $patterns
+     * @param (Closure(int, list<string|Variable>): void)|null $accept throws for a translation of the pattern at the index that does not fit
      *
      * @return list<list<string|Variable>> translations in the same order
      *
      * @throws TranslationFailedException|UnexpectedTranslateDirectionException
      */
-    public function translateMany(array $patterns, string $fromLocale, string $toLocale, string|null $context): array
+    public function translateMany(array $patterns, string $fromLocale, string $toLocale, string|null $context, Closure|null $accept = null): array
     {
         if ($patterns === []) {
             return [];
@@ -121,7 +124,7 @@ final readonly class ProviderChain
 
             $attempted = true;
 
-            foreach ($this->ask($provider, $pending, $fromLocale, $toLocale, $context) as $index => $translated) {
+            foreach ($this->ask($provider, $pending, $fromLocale, $toLocale, $context, $accept) as $index => $translated) {
                 if ($translated instanceof Exception) {
                     $failure = $translated;
 
@@ -187,12 +190,22 @@ final readonly class ProviderChain
      * Translations of the pending texts by one provider; a failed text maps to its exception.
      *
      * @param array<int, list<string|Variable>> $pending
+     * @param (Closure(int, list<string|Variable>): void)|null $accept
      *
      * @return array<int, Exception|list<string|Variable>>
      */
-    private function ask(TranslatorInterface $provider, array $pending, string $fromLocale, string $toLocale, string|null $context): array
+    private function ask(TranslatorInterface $provider, array $pending, string $fromLocale, string $toLocale, string|null $context, Closure|null $accept): array
     {
         $result = [];
+        $checked = static function (int $index, array $translated) use ($pending, $accept): array {
+            $translated = self::checked($pending[$index], $translated);
+
+            if ($accept !== null) {
+                $accept($index, $translated);
+            }
+
+            return $translated;
+        };
 
         if ($provider instanceof BatchTranslatorInterface && count($pending) > 1) {
             try {
@@ -210,15 +223,15 @@ final readonly class ProviderChain
             }
 
             foreach (array_keys($pending) as $position => $index) {
-                $result[$index] = self::attempt(static fn (): array => self::checked($pending[$index], $translated[$position] ?? []));
+                $result[$index] = self::attempt(static fn (): array => $checked($index, $translated[$position] ?? []));
             }
 
             return $result;
         }
 
         foreach ($pending as $index => $pattern) {
-            $result[$index] = self::attempt(static fn (): array => self::checked(
-                $pattern,
+            $result[$index] = self::attempt(static fn (): array => $checked(
+                $index,
                 $provider->translate($pattern, $fromLocale, $toLocale, $context),
             ));
         }
