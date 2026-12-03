@@ -11,8 +11,13 @@ use InvalidArgumentException;
  */
 final class FormatCannotMergeException extends InvalidArgumentException implements TranslatorExceptionInterface
 {
-    public function __construct(string $format)
+    public function __construct(string $format, string|null $message = null)
     {
-        parent::__construct('The format "' . $format . '" cannot update an existing file: use getFile().');
+        parent::__construct($message ?? 'The format "' . $format . '" cannot update an existing file: use getFile().');
+    }
+
+    public static function withTemplate(string $format): self
+    {
+        return new self($format, 'The format "' . $format . '" cannot update a file from a template: use updateFile().');
     }
 }

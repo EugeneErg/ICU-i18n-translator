@@ -32,6 +32,7 @@ use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\TemplateMergingFormatterInterface;
 use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
@@ -170,14 +171,25 @@ final readonly class FileService
             throw new FormatCannotMergeException($format);
         }
 
-        // a file of several languages says which it holds; one of a single language does not
-        if ($locales === [] && $formatter->languages() !== FileLanguages::One) {
-            $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
-            $current = $formatter->parse($base, $this->sourceLocale($root->id) ?? '');
-            $locales = array_map($this->locales->normalize(...), $current->targetLocales());
+        return $formatter->formatOver($this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales)), $base);
+    }
+
+    /**
+     * $base brought up to date with its template, with the stored texts written into it.
+     *
+     * @param list<string> $locales normalized; when empty, the languages $base holds (not for a format of one language)
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function updateFileFromTemplate(string $format, string $name, string $base, string $template, array $locales): string
+    {
+        $formatter = $this->formatter($format);
+
+        if (!$formatter instanceof TemplateMergingFormatterInterface) {
+            throw FormatCannotMergeException::withTemplate($format);
         }
 
-        return $formatter->formatOver($this->translationFile($formatter, $name, $locales), $base);
+        return $formatter->formatOverTemplate($this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales)), $base, $template);
     }
 
     public function findFile(string $fileName): Path|null
@@ -224,6 +236,28 @@ final readonly class FileService
         if ($path !== null) {
             $this->deletePath($path);
         }
+    }
+
+    /**
+     * The languages to write into $base: $locales, or for a file of several languages without them, those it holds.
+     *
+     * @param list<string> $locales
+     *
+     * @return list<string>
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    private function baseLocales(FormatterInterface $formatter, string $name, string $base, array $locales): array
+    {
+        // a file of several languages says which it holds; one of a single language does not
+        if ($locales !== [] || $formatter->languages() === FileLanguages::One) {
+            return $locales;
+        }
+
+        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+        $current = $formatter->parse($base, $this->sourceLocale($root->id) ?? '');
+
+        return array_map($this->locales->normalize(...), $current->targetLocales());
     }
 
     /**
