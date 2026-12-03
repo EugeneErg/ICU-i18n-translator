@@ -218,6 +218,19 @@ readonly class Translator
     }
 
     /**
+     * $base brought up to date with $template, a file the format makes it from (a gettext .pot), as msgmerge
+     * does, with the stored texts written into it: the messages and what the template says of each come from
+     * $template, what only $base says (its header, a translator's comments) stays. Formats without templates
+     * throw FormatCannotMergeException.
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function updateFileFromTemplate(string $format, string $name, string $base, string $template, string ...$locales): string
+    {
+        return $this->files->updateFileFromTemplate($format, $name, $base, $template, array_values(array_map($this->locales->normalize(...), $locales)));
+    }
+
+    /**
      * @return Group[]
      *
      * @throws TranslatorExceptionInterface

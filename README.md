@@ -246,6 +246,9 @@ final readonly class JsonFormatter implements FormatterInterface
 - **A format whose files hold more than texts** (comments, states, other languages) implements
   `MergingFormatterInterface::formatOver(TranslationFile $file, string $base)`: it writes the texts into the file as
   it is now and keeps the rest. `updateFile()` uses it.
+- **A format whose files are made from a template of their own** (a gettext `.pot`) implements
+  `TemplateMergingFormatterInterface::formatOverTemplate(TranslationFile $file, string $base, string $template)`:
+  `$base` brought up to date with the template, as msgmerge does. `updateFileFromTemplate()` uses it.
 - **A format whose texts are XML** (XLIFF, Android resources) implements `MarkupFormatterInterface::markup()`:
   inline elements and entities stay in the message (`Click <g id="1">here</g> &amp; go`), and the translator keeps
   them intact. Providers of texts see only the words — every tag is a placeholder they must give back once, in an
@@ -464,6 +467,16 @@ file_put_contents('Localizable.xcstrings', $translator->updateFile('xcstrings', 
 `updateFile()` needs a format implementing `MergingFormatterInterface` (`FormatCannotMergeException` otherwise), and a
 language for a format of one language: `updateFile('android', 'strings', $ruXml, 'ru')`.
 
+A file made from a template of its own is brought up to date with it, as `msgmerge` updates a `.po` from its `.pot`:
+the messages, their order and what the template says of each (notes for translators, references, flags) come from
+the template, what only the file says (its header, a translator's comments) stays:
+
+```php
+$po = $translator->updateFileFromTemplate('po', 'shop', file_get_contents('shop-de_DE.po'), file_get_contents('shop.pot'), 'de_DE');
+```
+
+It needs a format implementing `TemplateMergingFormatterInterface` (`FormatCannotMergeException` otherwise).
+
 ### Browse and edit translations
 
 ```php
@@ -641,7 +654,7 @@ All exceptions implement `TranslatorExceptionInterface`:
 | Exception | When |
 |---|---|
 | `FormatNotFoundException` | Unknown file format key passed to `addFile()`/`getFile()` |
-| `FormatCannotMergeException` | `updateFile()` for a format that only writes files from scratch |
+| `FormatCannotMergeException` | `updateFile()` for a format that only writes files from scratch, `updateFileFromTemplate()` for one without templates |
 | `FileNotFoundException` | File not found in DB when calling `getFile()` |
 | `GroupNotFoundException` | Group not found when calling `getTranslates()` or `setTranslate()` |
 | `UnknownTranslateKeyException` | `setTranslate()` called with a key that is neither a variant nor a plural form slot of the language |
