@@ -9,10 +9,13 @@ use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterf
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Pattern;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Text;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
+use EugeneErg\ICUMessageFormatParser\Parser;
 
 use function array_count_values;
 use function array_map;
+use function array_merge;
 use function array_pop;
+use function array_values;
 use function count;
 use function implode;
 use function ksort;
@@ -33,7 +36,7 @@ use const PREG_SPLIT_DELIM_CAPTURE;
  */
 final readonly class MarkedText
 {
-    public function __construct(private MarkupLexer $lexer = new MarkupLexer())
+    public function __construct(private MarkupLexer $lexer = new MarkupLexer(), private Parser $icu = new Parser())
     {
     }
 
@@ -159,9 +162,11 @@ final readonly class MarkedText
             }
 
             $types = array_map(
-                static fn (ICUTypeInterface|string $part): ICUTypeInterface => $part instanceof ICUTypeInterface ? $part : new Pattern($part),
+                // a literal is quoted as ICU reads it: "{0}" in a code stays a text, not an argument
+                fn (ICUTypeInterface|string $part): array => $part instanceof ICUTypeInterface ? [$part] : $this->icu->parse($this->icu->quote($part))->types,
                 self::restore($token->raw, $arguments),
             );
+            $types = array_values(array_merge(...$types));
             $result[] = new MarkupCode($token->kind, $types, $token->name);
         }
 
