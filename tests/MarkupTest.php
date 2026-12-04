@@ -10,6 +10,9 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use EugeneErg\IcuI18nTranslator\TranslatorInterface;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Pattern;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Text;
+use EugeneErg\ICUMessageFormatParser\Parser;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\CallbackMessageTranslator;
@@ -19,6 +22,8 @@ use Tests\Support\MarkupJsonFormatter;
 
 use function array_map;
 use function array_reverse;
+use function is_string;
+use function json_decode;
 use function json_encode;
 
 use const JSON_UNESCAPED_UNICODE;
@@ -95,13 +100,24 @@ final class MarkupTest extends TestCase
     #[Test]
     public function aCodeWithSignsOfIcuStaysText(): void
     {
-        // the braces of the source are quoted; they come back quoted, not as an argument
+        // the braces of the source are quoted; they come back as text, however ICU quotes them, not as an argument
         $memory = self::translator(['a' => "Press <ph>'{0}'</ph> now", 'b' => "Press <ph>'{'</ph> now"]);
+        $file = json_decode($memory->translator->getFile('xml', 'm', 'ru'), true);
+        $this->assertIsArray($file);
+        $parser = new Parser();
+        $text = static function (mixed $message) use ($parser): string {
+            $words = '';
 
-        $this->assertSame(
-            self::json(['a' => "Нажмите <ph>'{0}'</ph> сейчас", 'b' => "Нажмите <ph>'{'</ph> сейчас"]),
-            $memory->translator->getFile('xml', 'm', 'ru'),
-        );
+            foreach ($parser->parse(is_string($message) ? $message : '')->types as $type) {
+                self::assertTrue($type instanceof Pattern || $type instanceof Text, 'a text, not an argument');
+                $words .= $type->value;
+            }
+
+            return $words;
+        };
+
+        $this->assertSame('Нажмите <ph>{0}</ph> сейчас', $text($file['a'] ?? null));
+        $this->assertSame('Нажмите <ph>{</ph> сейчас', $text($file['b'] ?? null));
     }
 
     #[Test]

@@ -7,6 +7,7 @@ namespace EugeneErg\IcuI18nTranslator\Markup;
 use EugeneErg\IcuI18nTranslator\Exceptions\MalformedMarkupException;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Pattern;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Text;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\ICUMessageFormatParser\Parser;
 
@@ -14,6 +15,7 @@ use function array_count_values;
 use function array_map;
 use function array_merge;
 use function array_pop;
+use function array_values;
 use function count;
 use function implode;
 use function ksort;
@@ -164,7 +166,7 @@ final readonly class MarkedText
                 fn (ICUTypeInterface|string $part): array => $part instanceof ICUTypeInterface ? [$part] : $this->icu->parse($this->icu->quote($part))->types,
                 self::restore($token->raw, $arguments),
             );
-            $types = array_merge(...$types);
+            $types = array_values(array_merge(...$types));
             $result[] = new MarkupCode($token->kind, $types, $token->name);
         }
 
