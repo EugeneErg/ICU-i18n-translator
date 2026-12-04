@@ -93,6 +93,18 @@ final class MarkupTest extends TestCase
     }
 
     #[Test]
+    public function aCodeWithSignsOfIcuStaysText(): void
+    {
+        // the braces of the source are quoted; they come back quoted, not as an argument
+        $memory = self::translator(['a' => "Press <ph>'{0}'</ph> now", 'b' => "Press <ph>'{'</ph> now"]);
+
+        $this->assertSame(
+            self::json(['a' => "Нажмите <ph>'{0}'</ph> сейчас", 'b' => "Нажмите <ph>'{'</ph> сейчас"]),
+            $memory->translator->getFile('xml', 'm', 'ru'),
+        );
+    }
+
+    #[Test]
     public function cdataIsWords(): void
     {
         $memory = self::translator(['a' => '<![CDATA[Click <b>here</b> & go]]>']);
