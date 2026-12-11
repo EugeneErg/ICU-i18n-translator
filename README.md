@@ -809,6 +809,15 @@ repositories (`tests/Support`) and checks the output with php-intl (`Equivalence
 
 ---
 
+## Supported versions
+
+| Version | Since | Bug fixes | Security fixes |
+|---|---|---|---|
+| 4.x — LTS | 2026-12-01 | until 5.0 | until 2028-12-01 |
+| 3.x | 2026-12-01 | — | until 2027-06-01 |
+
+What the rows promise, and how to report a vulnerability: the [support policy](https://github.com/EugeneErg/.github/blob/main/SUPPORT.md) and the [security policy](https://github.com/EugeneErg/.github/blob/main/SECURITY.md).
+
 ## License
 
 MIT
