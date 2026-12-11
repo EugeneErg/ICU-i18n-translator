@@ -1,46 +1,111 @@
 # ICU i18n Translator
 
-A PHP library for **automatic machine translation of ICU Message Format strings** with persistent caching. Feed it plurals, selects, and complex ICU patterns — it translates every variant individually, preserves all formatting variables, and caches results in your database so the API is called only once per unique string.
+**Machine translation of your application's language files, for PHP — made once, marked for a person to review,
+remembered.** You write the texts in one language; a command writes the files of every other language, keeping
+what is already there.
+
+- **The files you already have**: Laravel `lang/`, Symfony `translations/`, gettext PO, XLIFF, JSON, YAML, Android
+  resources, Apple String Catalogs, WordPress. Written over themselves: comments, key order, states and what a
+  person wrote stay.
+- **ICU messages stay valid.** A provider never sees `{count, plural, one {# item} other {# items}}`: every
+  variant is translated on its own, arguments and tags are placeholders it must give back, and the target
+  language gets its own plural forms (`few`, `many` for Russian).
+- **Review, not blind trust.** Machine translations are marked where the format can say it (PO `fuzzy`, XLIFF and
+  String Catalog states); a person approves them in Poedit or any editor, and a text a person wrote is never
+  translated again.
+- **Asked once.** Every translation is stored: a text is sent to a provider once per language, re-runs cost
+  nothing.
+- **Any provider**, tried in order: DeepL, Google Cloud, Azure, Amazon, LibreTranslate on your own server, Claude
+  or any OpenAI-compatible language model, or the free Google endpoint for drafts.
+
+Documentation: **https://eugeneerg.github.io/icu-i18n-docs/** — itself translated by this library.
+
+## In five minutes
+
+On Laravel, with the free Google provider (drafts; put a paid one first for production):
+
+```bash
+composer require eugene-erg/laravel-icu-i18n-translate eugene-erg/laravel-google-informal-icu-i18n-translate
+php artisan migrate                             # the translation memory
+php artisan i18n:sync --locale=de --locale=fr   # writes lang/de and lang/fr from lang/{fallback locale}
+```
+
+It says how many texts of each file a provider made: review them before you commit. The languages and the source
+can be kept in `config/icu-i18n.php` (`php artisan vendor:publish --tag=icu-i18n-config`).
+
+The same command exists for [Symfony](https://github.com/EugeneErg/symfony-icu-i18n-translator)
+(`bin/console icu-i18n:sync`), [CodeIgniter](https://github.com/EugeneErg/codeigniter-icu-i18n-translator),
+[Yii](https://github.com/EugeneErg/yii-icu-i18n-translator) and
+[WordPress](https://github.com/EugeneErg/wordpress-icu-i18n-translator) (`wp icu-i18n sync`, also the JSON of
+script translations); without a framework, [sync](https://github.com/EugeneErg/sync-icu-i18n-translator) keeps any
+folder of files in step. Run it in CI and commit what it writes: the files in git are your translations.
+
+## When to use it, and when not
+
+**Use it** when your texts are written in one language and the others can start as machine translations that a
+person checks — the usual workflow of software localization (machine translation, then post-editing) — and you want
+it in your repository and your CI rather than in a hosted service.
+
+**Do not use it**
+- for texts that must not be shown before a professional translated them (legal, medical, contracts) — unless
+  nothing ships until a person cleared every mark;
+- to translate what your users write, at run time, for other users to read: it can (`translateMessage()`), but
+  that is a provider call on a page view and an unreviewed text in front of a user;
+- to display messages: formatting is `intl`'s `MessageFormatter` or your framework's translator; this library fills
+  the files they read.
+
+## Compared with
+
+| | This library | Crowdin, Lokalise, Phrase | Weblate | A script calling DeepL |
+|---|---|---|---|---|
+| Where it runs | your repository, your CI | their service | their service or your server | your machine |
+| Cost | the provider's (or free) | paid plans | free on your server, or paid hosting | the provider's |
+| Machine pre-translation | ✅ any provider, in order | ✅ | ✅ | ✅ one provider |
+| What a machine provider gets of an ICU plural | each variant, arguments as placeholders | depends on the service | depends on the setup | the raw message, often broken |
+| Translation memory | ✅ in your database | ✅ | ✅ | ❌ |
+| Your files updated where they are | ✅ comments, order, states kept | through their repository integration | commits to your repository | usually rewritten |
+| An editor for translators, roles, discussion | ❌ Poedit or any editor, or one of these | ✅ | ✅ | ❌ |
+
+They are made for teams of translators; this is for a developer who wants the other languages filled, checked and
+kept in step without a service. They also combine: this library writes XLIFF and PO that any of them imports.
+
+## Status and support
+
+One maintainer. Releases follow [Semantic Versioning](https://semver.org); what a major version may change, which
+versions get fixes, and how to report a vulnerability: [support policy](https://github.com/EugeneErg/.github/blob/main/SUPPORT.md),
+[security policy](https://github.com/EugeneErg/.github/blob/main/SECURITY.md). Questions and bugs: the issues of
+the package concerned.
+
+Every package is checked in CI on each PHP it supports (8.2 to 8.4; a framework package, the versions of its
+framework): PHPStan at its strictest level, Laravel Pint, and tests, with line coverage kept at 100%.
+
+---
+
+# Using the core directly
+
+The rest of this readme is the core package itself — what the framework packages wire for you: its storage
+contracts, providers and formats, and every method of `Translator`.
 
 ```bash
 composer require eugene-erg/icu-i18n-translator
 ```
 
----
-
-## Why this library?
-
-Most PHP i18n solutions require you to **write translations manually** for every language. This library is for a different workflow: you write strings in one language and let machine translation APIs (DeepL, Google Translate, etc.) fill in the rest — automatically, with full ICU format support.
-
-### How it differs from alternatives
-
-| | This library | symfony/translation | php-translation/translator | bermudaphp/polyglot |
-|---|---|---|---|---|
-| **Auto-translates via API** | ✅ Core feature | ❌ Manual only | ⚠️ Basic fallback | ❌ Manual only |
-| **ICU plural/select aware** | ✅ Per-variant | ❌ Whole string | ❌ Whole string | ✅ Formatting only |
-| **Preserves ICU variables** | ✅ `{count}`, `{price, number}` safe | N/A | ❌ Can corrupt | N/A |
-| **DB caching** | ✅ Built-in | ❌ | ❌ | ❌ |
-| **Language auto-detection** | ✅ | ❌ | ❌ | ❌ |
-| **Multiple API backends** | ✅ | N/A | ⚠️ Single | N/A |
-| **File import/export** | ✅ | ✅ | ✅ | ✅ |
-| **Framework** | Agnostic | Symfony | Symfony | Agnostic |
-
-**The key difference:** when you call `translateMessage('{count, plural, one {# item} other {# items}}', ['count' => 5], 'fr')`, this library does not send the raw ICU pattern to the translation API. It splits it into `{count} item` and `{count} items`, translates each independently, and reassembles a valid French ICU pattern. This prevents the API from corrupting `{count, plural, ...}` syntax, which virtually all translation APIs do when given raw ICU strings.
-
----
-
 ## Requirements
 
 - PHP 8.2+
 - `ext-intl`
-- Your own implementations of the repository interfaces (any storage: MySQL, PostgreSQL, Redis, in-memory)
-- Your own implementation of `TranslatorInterface` (wrapping DeepL, Google, OpenAI, etc.)
+- A storage for the translation memory: [Doctrine DBAL](https://github.com/EugeneErg/dbal-icu-i18n-translator)
+  (MySQL, MariaDB, PostgreSQL, SQLite), the Eloquent models of the Laravel package, or the repository interfaces
+  implemented over your own database
+- One or more providers (`TranslatorInterface`): the packages above, or your own
+
 
 ---
 
 ## Core concept
 
-The library manages four tables. You implement how they are stored.
+The translation memory is four tables, behind repository interfaces: the DBAL package and the Laravel package
+implement them; implement them yourself only for another storage.
 
 ```
 translate          — one translated variant
@@ -66,7 +131,11 @@ A `group` never stores translated text directly. It stores the ICU selector and 
 
 ## Setup
 
-### 1. Implement the repositories (7 interfaces)
+### 1. Storage: the repositories (7 interfaces)
+
+Take them from [dbal-icu-i18n-translator](https://github.com/EugeneErg/dbal-icu-i18n-translator) (`DbalStorage`:
+`schema()->install()` creates the tables, `translator()` builds the `Translator`), or from the Laravel package. Implementing them over another
+storage looks like this:
 
 ```php
 // All interfaces are in EugeneErg\IcuI18nTranslator\Repositories\
@@ -91,7 +160,18 @@ class DoctrineGroupRepository implements
 }
 ```
 
-### 2. Implement TranslatorInterface
+### 2. Providers: TranslatorInterface
+
+Ready ones are packages: [deepl](https://github.com/EugeneErg/deepl-icu-i18n-translator),
+[google-cloud](https://github.com/EugeneErg/google-cloud-icu-i18n-translator),
+[azure](https://github.com/EugeneErg/azure-icu-i18n-translator),
+[amazon](https://github.com/EugeneErg/amazon-icu-i18n-translator),
+[libretranslate](https://github.com/EugeneErg/libretranslate-icu-i18n-translator),
+[claude](https://github.com/EugeneErg/claude-icu-i18n-translator),
+[llm](https://github.com/EugeneErg/llm-icu-i18n-translator) (any OpenAI-compatible model),
+[google-informal](https://github.com/EugeneErg/google-informal-icu-i18n-translator) (free, for drafts). Over HTTP,
+[http-provider](https://github.com/EugeneErg/http-provider-icu-i18n-translator) gives what they share. Writing one
+— here over DeepL's own client:
 
 ```php
 use EugeneErg\IcuI18nTranslator\TranslatorInterface;
