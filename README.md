@@ -27,10 +27,15 @@ On Laravel, with the free Google provider (drafts; put a paid one first for prod
 ```bash
 composer require eugene-erg/laravel-icu-i18n-translate eugene-erg/laravel-google-informal-icu-i18n-translate
 php artisan migrate                             # the translation memory
+php artisan lang:publish                        # a new app has no lang/ yet: Laravel's own files, in English
 php artisan i18n:sync --locale=de --locale=fr   # writes lang/de and lang/fr from lang/{fallback locale}
 ```
 
-It says how many texts of each file a provider made: review them before you commit. The languages and the source
+Laravel's own syntax stays as it is: `:name` is never translated, and plurals get the forms of each language —
+`'{0} Your cart is empty|{1} :count item|[2,*] :count items'` comes back in Russian with three forms, for 1, 3
+and 5. The command says how many texts of each file a provider made: review them before you commit. The free
+Google endpoint refuses addresses it takes for a data centre (CI runners, some servers): there, put another provider
+first. The languages and the source
 can be kept in `config/icu-i18n.php` (`php artisan vendor:publish --tag=icu-i18n-config`).
 
 The same command exists for [Symfony](https://github.com/EugeneErg/symfony-icu-i18n-translator)
