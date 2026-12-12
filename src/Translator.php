@@ -197,6 +197,9 @@ readonly class Translator
      * The file in $locales: one language for most formats (a source-and-target format adds the
      * source itself), any number for a format that holds all languages.
      *
+     * A translation the format cannot write is left out, as if it were not translated yet: the file without it
+     * comes in UnwritableMessagesException::$content, with what was left out and why.
+     *
      * @throws TranslatorExceptionInterface
      */
     public function getFile(string $format, string $name, string ...$locales): string
@@ -210,6 +213,9 @@ readonly class Translator
      * Without $locales, the languages $base holds are updated. Formats that only write files from
      * scratch throw FormatCannotMergeException.
      *
+     * A translation the format cannot write is left out, as if it were not translated yet: the file without it
+     * comes in UnwritableMessagesException::$content, with what was left out and why.
+     *
      * @throws TranslatorExceptionInterface
      */
     public function updateFile(string $format, string $name, string $base, string ...$locales): string
@@ -222,6 +228,9 @@ readonly class Translator
      * does, with the stored texts written into it: the messages and what the template says of each come from
      * $template, what only $base says (its header, a translator's comments) stays. Formats without templates
      * throw FormatCannotMergeException.
+     *
+     * A translation the format cannot write is left out, as if it were not translated yet: the file without it
+     * comes in UnwritableMessagesException::$content, with what was left out and why.
      *
      * @throws TranslatorExceptionInterface
      */
