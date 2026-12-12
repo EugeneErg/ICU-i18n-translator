@@ -75,6 +75,7 @@ final readonly class FileService
         private array $formatters,
         private LocaleNormalizer $locales = new LocaleNormalizer(),
         private MarkedText $marked = new MarkedText(),
+        private FileWriter $writer = new FileWriter(),
     ) {
     }
 
@@ -153,7 +154,7 @@ final readonly class FileService
     {
         $formatter = $this->formatter($format);
 
-        return $formatter->format($this->translationFile($formatter, $name, $locales));
+        return $this->writer->write($formatter, $this->translationFile($formatter, $name, $locales), $formatter->format(...));
     }
 
     /**
@@ -171,7 +172,11 @@ final readonly class FileService
             throw new FormatCannotMergeException($format);
         }
 
-        return $formatter->formatOver($this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales)), $base);
+        return $this->writer->write(
+            $formatter,
+            $this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales)),
+            static fn (TranslationFile $file): string => $formatter->formatOver($file, $base),
+        );
     }
 
     /**
@@ -189,7 +194,11 @@ final readonly class FileService
             throw FormatCannotMergeException::withTemplate($format);
         }
 
-        return $formatter->formatOverTemplate($this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales)), $base, $template);
+        return $this->writer->write(
+            $formatter,
+            $this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales)),
+            static fn (TranslationFile $file): string => $formatter->formatOverTemplate($file, $base, $template),
+        );
     }
 
     public function findFile(string $fileName): Path|null

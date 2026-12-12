@@ -569,6 +569,26 @@ $po = $translator->updateFileFromTemplate('po', 'shop', file_get_contents('shop-
 
 It needs a format implementing `TemplateMergingFormatterInterface` (`FormatCannotMergeException` otherwise).
 
+A translation the format cannot write — a provider put `|` into a Laravel line, say — does not cost the whole file.
+It is left out, as if it were not translated yet (Laravel then shows the text of its fallback language), and the
+rest of the file comes with `UnwritableMessagesException`, which says what was left out and why:
+
+```php
+use EugeneErg\IcuI18nTranslator\Exceptions\UnwritableMessagesException;
+
+try {
+    $content = $translator->getFile('php', 'lang/cart.php', 'ru');
+} catch (UnwritableMessagesException $e) {
+    $content = $e->content;          // the file without them
+    foreach ($e->messages as $message) {
+        // $message->key() "files", $message->locale "ru", $message->reason the formatter's exception
+    }
+}
+```
+
+Each translation is then tried alone to find those that fail; a failure no translation has alone (a message of the
+source, the file as a whole) is thrown as it was.
+
 ### Browse and edit translations
 
 ```php
@@ -757,6 +777,7 @@ All exceptions implement `TranslatorExceptionInterface`:
 | `MalformedMarkupException` | A translator repeated a tag or broke the nesting of the markup (the cause of `TranslationFailedException`); a subclass of `IncorrectTransferPatternException` |
 | `InvalidLocaleException` | An empty or malformed locale |
 | `InvalidPaginationException` | `getGroups()`/`getFiles()` called with a page or page size below 1 |
+| `UnwritableMessagesException` | `getFile()`/`updateFile()`/`updateFileFromTemplate()`: the format cannot write some translations; `$content` is the file without them, `$messages` what was left out and why |
 | `UnsupportedLanguagesException` | `getFile()` asked for more languages than the format holds, or for none |
 | `SourceLanguageMissingException` | `addFile()` of a file without its source language (a translation: use `importTranslations()`) |
 
@@ -778,6 +799,7 @@ try {
 Translator                          facade, public API (constructor and methods unchanged)
 ├── Services\MessageService         translateText() / translateMessage()
 ├── Services\FileService            addFile() / getFile() / file tree
+├── Services\FileWriter             a file without the translations its format cannot write
 ├── Services\CatalogService         getGroups() / getTranslates() / setTranslate() / delete…()
 │
 ├── Translation\TranslationMemory   stored translations of variants: reuse or translate and store
