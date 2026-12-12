@@ -410,30 +410,37 @@ What happens internally:
 ### Plural forms of the target language
 
 Languages have different plural categories: English has `one`/`other`, Russian `one`/`few`/`many`/`other`,
-Arabic six of them. The library never invents translations, but it gives every form of the target language
-its own **slot**, so a missing form can be filled:
+Arabic six of them. Every form of the target language gets its own **slot**, and a form the message has not is
+machine translated with a number of that form: for Russian `few` the provider gets "2 posts", not "{0} posts",
+declines it as Russian declines 2, and the 2 in the answer becomes the plural's number again:
 
 ```php
 $pattern = '{count, plural, one {# post} other {# posts}}';
 
-$translator->translateMessage($pattern, ['count' => 2], 'ru', 'en'); // '2 постов' — `few` uses the `other` variant
+$translator->translateMessage($pattern, ['count' => 3], 'ru', 'en'); // '3 поста' — the provider got "2 posts"
+$translator->translateMessage($pattern, ['count' => 5], 'ru', 'en'); // '5 постов' — the provider got "5 posts"
 
 $translates = $translator->getTranslates($group->id, 'ru');
-// '0'                  => one
-// '1'                  => other
-// '1@plural:count=few' => Translate(pattern: null, inheritedFrom: '1', needsReview: true)
-// '1@plural:count=many'=> Translate(pattern: null, inheritedFrom: '1', needsReview: true)
+// '1@plural:count=few'  => Translate(pattern: '{count, number} поста', machine: true)
+// '1@plural:count=many' => Translate(pattern: '{count, number} постов', machine: true)
 
-$translator->setTranslate($group->id, '1@plural:count=few', 'ru', '{count} поста');
-
-$translator->translateMessage($pattern, ['count' => 2], 'ru', 'en'); // '2 поста'
 $translator->getFile('json', 'messages', 'ru');
 // {count, plural, one {# пост} few {# поста} other {# постов}}
 ```
 
+- The number sent is a CLDR sample of the form (php-intl): an integer the text does not hold already, and not 0 or 1,
+  which providers often write as words. `#`, `{count}`, `{count, number}` and `#` under an offset are replaced; a
+  number with a style (`{count, number, percent}`) is not.
+- A translation is taken only if each number comes back exactly as many times as it was sent, as digits
+  ("два поста" or "12 постов" for "2 posts" are not). Otherwise, and when the variant does not show the number at
+  all (`one {a post}`), the slot stays **empty**: it uses the translation of the variant it would fall into (`other`
+  here), as a human would have to write it. `needsReview` marks such slots; `inheritedFrom` says from which key.
+- A form with the same text as `other` (Russian `many` is "5 постов" here) is not written into the file twice.
+- `translateMessage()` translates a form once, the first time a number of it is formatted; `getFile()` translates the
+  forms of the whole file in one batch with the variants, and asks again for forms that stayed empty.
+- A slot can be written by hand: `setTranslate($group->id, '1@plural:count=few', 'ru', '{count} поста')`.
 - The forms come from CLDR rules of the target language (php-intl). Exact options (`=0`) that cover all numbers of a category make its slot unnecessary.
-- An empty slot uses the translation of the variant it would fall into (`other` here), so **nothing changes until a slot is filled** and no extra machine translations are made. This is checked by tests on several languages: with empty slots every number is formatted exactly as before.
-- `needsReview` marks the slots that still borrow a translation; `inheritedFrom` says from which key.
+- An empty slot is formatted exactly as the variant it falls into; this is checked by tests on several languages.
 - A key with several plurals looks like `5@plural:n=few@plural:p=many`; an empty one falls back to the slot without some of its parts, then to the variant.
 - `setTranslate()` accepts only keys of the message and of the language (`UnknownTranslateKeyException` otherwise).
 - No database changes: slot keys are ordinary values of `group_translates.key`.

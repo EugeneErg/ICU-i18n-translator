@@ -548,8 +548,17 @@ final readonly class FileService
                 $notes[$group->id->value][] = $path->note;
             }
 
-            foreach ($this->icu->cases($this->icu->parse($group->originalPattern))->types as $key => $variant) {
+            $cases = $this->icu->cases($this->icu->parse($group->originalPattern));
+
+            foreach ($cases->types as $key => $variant) {
                 $items[] = ['group' => $group, 'key' => (string) $key, 'variant' => $variant];
+            }
+
+            // the plural forms of the language that the message has not, from the variants they come from
+            foreach ($this->localeVariator->keys($this->localeVariator->forLocale($cases->variator, $locale)) as $slot) {
+                if (SlotKey::isDerived($slot) && isset($cases->types[(int) SlotKey::base($slot)])) {
+                    $items[] = ['group' => $group, 'key' => $slot, 'variant' => $cases->types[(int) SlotKey::base($slot)]];
+                }
             }
         }
     }

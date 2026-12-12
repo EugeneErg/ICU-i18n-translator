@@ -35,32 +35,75 @@ final class PluralSlotsTest extends TestCase
 {
     private const POSTS = '{count, plural, one {# post} other {# posts}}';
 
-    private const DICTIONARY = [' posts' => ' постов', ' post' => ' пост'];
+    private const DICTIONARY = [' posts' => ' постов', ' post' => ' пост', '2 posts' => '2 поста', '5 posts' => '5 постов'];
+
+    /**
+     * A plural that does not show its number: its forms cannot be written with one.
+     */
+    private const WORDS = '{count, plural, one {one post} other {many posts}}';
+
+    private const WORDS_DICTIONARY = ['one post' => 'один пост', 'many posts' => 'много постов'];
+
+    #[Test]
+    public function fewAndManyFormsAreTranslatedWithANumberOfTheirs(): void
+    {
+        $store = new InMemoryStore();
+        $factory = new TranslatorFactory(self::DICTIONARY, $store);
+        $factory->translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+
+        $this->assertSame(
+            $this->json('{count, plural, one {# пост} few {# поста} other {# постов}}'),
+            $factory->translator->getFile('json', 'messages', 'ru'),
+            'many is "5 постов", as other: one form in the file',
+        );
+        $this->assertSame(['{0} post', '{0} posts', '2 posts', '5 posts'], $factory->machine->requests);
+
+        $few = $factory->translator->getTranslates($this->group($store)->id, 'ru')['1@plural:count=few'];
+        $this->assertSame('{count, number} поста', $few->pattern);
+        $this->assertTrue($few->machine, 'a machine translation, for review as any');
+    }
+
+    #[Test]
+    public function aFormWhoseNumberTheTranslationLostKeepsItsVariant(): void
+    {
+        // the provider writes 2 as a word: the number cannot be put back
+        $factory = new TranslatorFactory(['2 posts' => 'два поста'] + self::DICTIONARY);
+        $factory->translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+
+        $this->assertSame(
+            $this->json('{count, plural, one {# пост} other {# постов}}'),
+            $factory->translator->getFile('json', 'messages', 'ru'),
+        );
+        $this->assertSame(['{0} post', '{0} posts', '2 posts', '5 posts'], $factory->machine->requests);
+
+        $factory->translator->getFile('json', 'messages', 'ru');
+        $this->assertSame(['{0} post', '{0} posts', '2 posts', '5 posts', '2 posts'], $factory->machine->requests, 'the empty form is asked again');
+    }
 
     #[Test]
     public function fileIsUnchangedWhileSlotsAreEmpty(): void
     {
-        $factory = new TranslatorFactory(self::DICTIONARY);
+        $factory = new TranslatorFactory(self::WORDS_DICTIONARY);
         $translator = $factory->translator;
         $machine = $factory->machine;
-        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+        $translator->addFile('json', 'messages', $this->json(self::WORDS), 'en');
 
-        $this->assertSame($this->json('{count, plural, one {# пост} other {# постов}}'), $translator->getFile('json', 'messages', 'ru'));
-        $this->assertSame(['{0} post', '{0} posts'], $machine->requests, 'only variants of the message are machine translated');
+        $this->assertSame($this->json('{count, plural, one {один пост} other {много постов}}'), $translator->getFile('json', 'messages', 'ru'));
+        $this->assertSame(['one post', 'many posts'], $machine->requests, 'a form without its number is not sent');
     }
 
     #[Test]
     public function listsFormSlotsForReview(): void
     {
         $store = new InMemoryStore();
-        $translator = (new TranslatorFactory(self::DICTIONARY, $store))->translator;
-        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
+        $translator = (new TranslatorFactory(self::WORDS_DICTIONARY, $store))->translator;
+        $translator->addFile('json', 'messages', $this->json(self::WORDS), 'en');
         $translator->getFile('json', 'messages', 'ru');
 
         $translates = $translator->getTranslates($this->group($store)->id, 'ru');
 
         $this->assertSame(['0', '1', '1@plural:count=few', '1@plural:count=many'], array_map('strval', array_keys($translates)));
-        $this->assertSame('{count, number} постов', $translates[1]->pattern);
+        $this->assertSame('много постов', $translates[1]->pattern);
         $this->assertFalse($translates[1]->needsReview);
         $few = $translates['1@plural:count=few'];
         $this->assertNull($few->pattern);
@@ -125,29 +168,52 @@ final class PluralSlotsTest extends TestCase
     }
 
     #[Test]
-    public function translateMessageFallsBackToTheVariant(): void
+    public function translateMessageTranslatesTheFormItNeeds(): void
     {
         $factory = new TranslatorFactory(self::DICTIONARY);
         $translator = $factory->translator;
+
+        $this->assertSame('22 поста', $translator->translateMessage(self::POSTS, ['count' => 22], 'ru', 'en'));
+        $this->assertSame('5 постов', $translator->translateMessage(self::POSTS, ['count' => 5], 'ru', 'en'));
+        $this->assertSame('24 поста', $translator->translateMessage(self::POSTS, ['count' => 24], 'ru', 'en'));
+        $this->assertSame(['2 posts', '5 posts'], $factory->machine->requests, 'each form once, with a number of its own');
+    }
+
+    #[Test]
+    public function aMessageInItsOwnLanguageIsNotSentForItsForms(): void
+    {
+        $factory = new TranslatorFactory([]);
+        $message = '{count, plural, one {# пост} other {# постов}}';
+
+        // the message lacks `few`: in Russian it stays as written, the provider is not asked
+        $this->assertSame('2 постов', $factory->translator->translateMessage($message, ['count' => 2], 'ru', 'ru'));
+        $this->assertSame([], $factory->machine->requests);
+    }
+
+    #[Test]
+    public function translateMessageFallsBackToTheVariant(): void
+    {
+        $factory = new TranslatorFactory(self::WORDS_DICTIONARY);
+        $translator = $factory->translator;
         $machine = $factory->machine;
 
-        $this->assertSame('22 постов', $translator->translateMessage(self::POSTS, ['count' => 22], 'ru', 'en'));
-        $this->assertSame('5 постов', $translator->translateMessage(self::POSTS, ['count' => 5], 'ru', 'en'));
-        $this->assertSame(['{0} posts'], $machine->requests, 'the form slot reuses the translation of its variant');
+        $this->assertSame('много постов', $translator->translateMessage(self::WORDS, ['count' => 22], 'ru', 'en'));
+        $this->assertSame('много постов', $translator->translateMessage(self::WORDS, ['count' => 5], 'ru', 'en'));
+        $this->assertSame(['many posts'], $machine->requests, 'the form slot reuses the translation of its variant');
     }
 
     #[Test]
     public function newLanguageReusesTheSourceVariants(): void
     {
-        $factory = new TranslatorFactory(self::DICTIONARY + [' пост' => ' post']);
+        $factory = new TranslatorFactory(self::WORDS_DICTIONARY);
         $translator = $factory->translator;
 
-        $this->assertSame('2 постов', $translator->translateMessage(self::POSTS, ['count' => 2], 'ru', 'en'));
+        $this->assertSame('много постов', $translator->translateMessage(self::WORDS, ['count' => 2], 'ru', 'en'));
         // the group exists, Polish has no translation yet: the slot falls back, the variant is translated
-        $this->assertSame('2 постов', $translator->translateMessage(self::POSTS, ['count' => 2], 'pl', 'en'));
-        $translator->addFile('json', 'messages', $this->json(self::POSTS), 'en');
-        $this->assertSame($this->json('{count, plural, one {# пост} other {# постов}}'), $translator->getFile('json', 'messages', 'pl'));
-        $this->assertSame(['{0} posts', '{0} posts', '{0} post'], $factory->machine->requests);
+        $this->assertSame('много постов', $translator->translateMessage(self::WORDS, ['count' => 2], 'pl', 'en'));
+        $translator->addFile('json', 'messages', $this->json(self::WORDS), 'en');
+        $this->assertSame($this->json('{count, plural, one {один пост} other {много постов}}'), $translator->getFile('json', 'messages', 'pl'));
+        $this->assertSame(['many posts', 'many posts', 'one post'], $factory->machine->requests);
     }
 
     #[Test]

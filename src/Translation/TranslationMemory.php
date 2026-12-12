@@ -9,6 +9,8 @@ use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\ImportMode;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
+use EugeneErg\IcuI18nTranslator\Plural\PluralRules;
+use EugeneErg\IcuI18nTranslator\Plural\SampledVariant;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
@@ -28,6 +30,7 @@ final readonly class TranslationMemory
         private WriteTranslateRepositoryInterface $writeTranslates,
         private WriteGroupTranslateRepositoryInterface $links,
         private VariantTranslator $variantTranslator,
+        private PluralRules $pluralRules = new PluralRules(),
     ) {
     }
 
@@ -92,6 +95,29 @@ final readonly class TranslationMemory
     }
 
     /**
+     * A plural form of $locale that the message has not ("1@plural:count=few"), machine translated from its variant
+     * written with a number of the form (see SampledVariant) and stored; null when the variant cannot be written so,
+     * or the translation lost the number: the slot then keeps the translation of the variant it comes from.
+     *
+     * @param Types $variant the variant of the slot's base key
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function slot(Group $group, string $slot, Types $variant, string $locale, Markup|null $markup = null): Translate|null
+    {
+        $existing = $this->readTranslates->findByGroup(groupId: $group->id, key: $slot, locale: $locale);
+
+        if ($existing !== null || $locale === $group->locale) {
+            return $existing;
+        }
+
+        $sampled = SampledVariant::of($variant, $slot, $locale, $this->pluralRules);
+        $translated = $sampled?->restore($this->variantTranslator->translate($sampled->types, $group->locale, $locale, $group->context, $markup));
+
+        return $translated === null ? null : $this->link($group, $slot, $translated, $locale, $this->source($group, SlotKey::base($slot), $variant));
+    }
+
+    /**
      * An imported translation of a slot, stored as $mode says who it is from.
      */
     public function import(Group $group, string $slot, Types $translated, string $locale, Types $sourceVariant, ImportMode $mode): Translate
@@ -130,6 +156,9 @@ final readonly class TranslationMemory
      * Translates every missing variant at once: one provider request per source
      * language and context, and the same text is sent only once.
      *
+     * An item of a derived slot ("1@plural:count=few") carries the variant of its base key: it is sent written
+     * with a number of its form (see slot()).
+     *
      * @param list<array{group: Group, key: string, variant: Types}> $items
      * @param Markup|null $markup the markup of the texts, when they are XML
      *
@@ -145,11 +174,19 @@ final readonly class TranslationMemory
                 continue;
             }
 
+            // a plural form the message has not goes with a number of the form, or not at all (see slot())
+            $sampled = SlotKey::isDerived($item['key']) ? SampledVariant::of($item['variant'], $item['key'], $locale, $this->pluralRules) : null;
+
+            if (SlotKey::isDerived($item['key']) && $sampled === null) {
+                continue;
+            }
+
+            $text = $sampled === null ? $item['variant'] : $sampled->types;
             $bucket = $item['group']->locale . "\0" . $item['group']->context;
             $buckets[$bucket]['fromLocale'] = $item['group']->locale;
             $buckets[$bucket]['context'] = $item['group']->context;
-            $buckets[$bucket]['texts'][(string) $item['variant']] = $item['variant'];
-            $buckets[$bucket]['items'][] = $item;
+            $buckets[$bucket]['texts'][(string) $text] = $text;
+            $buckets[$bucket]['items'][] = ['item' => $item, 'text' => (string) $text, 'sampled' => $sampled];
         }
 
         foreach ($buckets as $bucket) {
@@ -159,9 +196,13 @@ final readonly class TranslationMemory
                 $this->variantTranslator->translateMany(array_values($bucket['texts']), $bucket['fromLocale'], $locale, $bucket['context'], $markup),
             );
 
-            foreach ($bucket['items'] as $item) {
-                $source = $this->source($item['group'], $item['key'], $item['variant']);
-                $this->link($item['group'], $item['key'], $translated[(string) $item['variant']], $locale, $source);
+            foreach ($bucket['items'] as ['item' => $item, 'text' => $text, 'sampled' => $sampled]) {
+                $types = $sampled === null ? $translated[$text] : $sampled->restore($translated[$text]);
+
+                if ($types !== null) {
+                    $source = $this->source($item['group'], SlotKey::base($item['key']), $item['variant']);
+                    $this->link($item['group'], $item['key'], $types, $locale, $source);
+                }
             }
         }
     }

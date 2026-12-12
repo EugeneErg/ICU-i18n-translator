@@ -38,7 +38,7 @@ final class MachineTranslationsTest extends TestCase
         $ru = $translator->getTranslates($group->id, 'ru');
         $this->assertFalse($ru[0]->machine, 'set by a person');
         $this->assertTrue($ru[1]->machine, 'machine translated');
-        $this->assertNull($ru['1@plural:count=few']->machine, 'no own translation');
+        $this->assertTrue($ru['1@plural:count=few']->machine, 'machine translated with a number of the form');
 
         $en = $translator->getTranslates($group->id, 'en');
         $this->assertFalse($en[0]->machine, 'the message itself');
@@ -129,7 +129,7 @@ final class MachineTranslationsTest extends TestCase
         $this->assertSame(1, $translator->approveMachineTranslations($posts, 'ru', '0'));
         $this->assertFalse($translator->getTranslates($posts, 'ru')[0]->machine);
         $this->assertTrue($translator->getTranslates($posts, 'ru')[1]->machine);
-        $this->assertSame(2, $translator->approveMachineTranslations(null, 'ru'), 'the other form and "Bye"');
+        $this->assertSame(4, $translator->approveMachineTranslations(null, 'ru'), 'the other, few and many forms and "Bye"');
         $this->assertSame(0, $translator->deleteMachineTranslations(null, 'ru'));
     }
 
