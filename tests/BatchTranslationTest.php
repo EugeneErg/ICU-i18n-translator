@@ -44,7 +44,7 @@ final class BatchTranslationTest extends TestCase
             $this->json(['a' => 'Привет', 'b' => ['c' => 'Привет', 'd' => 'Пока'], 'p' => '{count, plural, one {# пост} other {# постов}}']),
             $file,
         );
-        $this->assertSame([['Hello', 'Bye', '{0} post', '{0} posts']], $batch->batches, 'one request, each text once');
+        $this->assertSame([['Hello', 'Bye', '{0} post', '{0} posts', '2 posts', '5 posts']], $batch->batches, 'one request, each text once, the Russian few and many forms with a number of theirs');
         $this->assertSame([], $batch->singles);
         $this->assertSame([], $factory->machine->requests);
     }
@@ -57,7 +57,7 @@ final class BatchTranslationTest extends TestCase
 
         $factory->translator->getFile('json', 'm', 'ru');
 
-        $this->assertSame(['Hello', 'Bye', '{0} post', '{0} posts'], $factory->machine->requests);
+        $this->assertSame(['Hello', 'Bye', '{0} post', '{0} posts', '2 posts', '5 posts'], $factory->machine->requests);
     }
 
     #[Test]

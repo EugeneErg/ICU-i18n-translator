@@ -86,6 +86,7 @@ final readonly class MessageService
             // the whole message first, the needed variant alone if no provider of messages could
             $this->messageChain->translate([$group], $toLocale);
             $translate = $this->memory->findSlot($group->id, $slot, $toLocale)
+                ?? (SlotKey::isDerived($slot) ? $this->memory->slot($group, $slot, $variant, $toLocale) : null)
                 ?? $this->memory->variant($group, $key, $variant, $toLocale);
         }
 

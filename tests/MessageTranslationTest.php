@@ -77,7 +77,7 @@ final class MessageTranslationTest extends TestCase
             $this->json(['p' => '{count, plural, one {# пост} other {# постов}}', 'h' => 'Привет']),
             $factory->translator->getFile('json', 'm', 'ru'),
         );
-        $this->assertSame(['{0} post', '{0} posts', 'Hello'], $factory->machine->requests);
+        $this->assertSame(['{0} post', '{0} posts', '2 posts', '5 posts', 'Hello'], $factory->machine->requests, 'the Russian few and many forms go with a number of theirs');
     }
 
     #[Test]
@@ -141,7 +141,7 @@ final class MessageTranslationTest extends TestCase
         $factory = new TranslatorFactory(self::DICTIONARY, providers: [$this->answering([])]);
 
         $this->assertSame('5 постов', $factory->translator->translateMessage(self::POSTS, ['count' => 5], 'ru', 'en'));
-        $this->assertSame(['{0} posts'], $factory->machine->requests);
+        $this->assertSame(['5 posts'], $factory->machine->requests, 'the many form, with a number of its own');
     }
 
     #[Test]
