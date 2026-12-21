@@ -15,7 +15,7 @@ use Throwable;
 final class PartialBatchException extends RuntimeException implements TranslatorExceptionInterface
 {
     /**
-     * @param array<int, list<string|Variable>> $translated translations by the position of their text in the batch
+     * @param array<int, array<string|Variable>> $translated translations by the position of their text in the batch
      * @param Throwable $reason why the others were not translated
      */
     public function __construct(public readonly array $translated, Throwable $reason)
