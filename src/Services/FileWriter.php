@@ -16,7 +16,8 @@ use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use function array_slice;
 
 /**
- * A file written by its formatter, or without the translations the formatter cannot write.
+ * A file written by its formatter, or without the translations the formatter cannot write — and without those no
+ * provider made, left out before (FileService).
  *
  * A formatter fails for the whole file when one message has no form in it. Then each translation is written
  * alone, in a file of its own, to find those that fail; the file is written without them, as if they were not
@@ -46,13 +47,14 @@ final readonly class FileWriter
 
     /**
      * @param Closure(TranslationFile): string $write format(), formatOver() or formatOverTemplate() of the formatter
+     * @param list<UnwrittenMessage> $untranslated messages left out of $file already: no provider translated them
      *
      * @throws TranslatorExceptionInterface
      */
-    public function write(FormatterInterface $formatter, TranslationFile $file, Closure $write): string
+    public function write(FormatterInterface $formatter, TranslationFile $file, Closure $write, array $untranslated = []): string
     {
         try {
-            return $write($file);
+            $content = $write($file);
         } catch (TranslatorExceptionInterface $exception) {
             $unwritten = [];
             $trees = $file->trees;
@@ -65,8 +67,14 @@ final readonly class FileWriter
                 throw $exception;
             }
 
-            throw new UnwritableMessagesException($write(new TranslationFile($file->sourceLocale, $trees)), $unwritten);
+            throw new UnwritableMessagesException($write(new TranslationFile($file->sourceLocale, $trees)), [...$untranslated, ...$unwritten]);
         }
+
+        if ($untranslated !== []) {
+            throw new UnwritableMessagesException($content, $untranslated);
+        }
+
+        return $content;
     }
 
     /**

@@ -6,6 +6,8 @@ namespace EugeneErg\IcuI18nTranslator\Translation;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\Exceptions\MalformedMarkupException;
+use EugeneErg\IcuI18nTranslator\Exceptions\PartiallyTranslatedException;
+use EugeneErg\IcuI18nTranslator\Exceptions\PartiallyTranslatedPatternsException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
@@ -96,6 +98,7 @@ final readonly class VariantTranslator
      *
      * @return list<Types> in the same order
      *
+     * @throws PartiallyTranslatedException some variants translated, no provider translated the others
      * @throws TranslatorExceptionInterface
      */
     public function translateMany(array $variants, string $fromLocale, string $toLocale, string|null $context, Markup|null $markup = null): array
@@ -114,8 +117,18 @@ final readonly class VariantTranslator
             self::accept($translated, $pieces[$index]);
         };
 
-        foreach ($this->providers->translateMany($patterns, $fromLocale, $toLocale, $context, $accept) as $index => $translated) {
-            $result[] = $this->join($translated, $pieces[$index], $markup);
+        try {
+            foreach ($this->providers->translateMany($patterns, $fromLocale, $toLocale, $context, $accept) as $index => $translated) {
+                $result[] = $this->join($translated, $pieces[$index], $markup);
+            }
+        } catch (PartiallyTranslatedPatternsException $partial) {
+            $joined = [];
+
+            foreach ($partial->translated as $index => $translated) {
+                $joined[$index] = $this->join($translated, $pieces[$index], $markup);
+            }
+
+            throw new PartiallyTranslatedException($joined, $partial->failure);
         }
 
         return $result;

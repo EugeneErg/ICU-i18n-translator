@@ -8,6 +8,7 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\UnwrittenMessage;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
@@ -16,6 +17,7 @@ use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\InvalidPaginationException;
 use EugeneErg\IcuI18nTranslator\Exceptions\SourceLanguageMissingException;
+use EugeneErg\IcuI18nTranslator\Exceptions\TranslationFailedException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnsupportedLanguagesException;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
@@ -154,7 +156,9 @@ final readonly class FileService
     {
         $formatter = $this->formatter($format);
 
-        return $this->writer->write($formatter, $this->translationFile($formatter, $name, $locales), $formatter->format(...));
+        [$file, $untranslated] = $this->translationFile($formatter, $name, $locales);
+
+        return $this->writer->write($formatter, $file, $formatter->format(...), $untranslated);
     }
 
     /**
@@ -172,11 +176,9 @@ final readonly class FileService
             throw new FormatCannotMergeException($format);
         }
 
-        return $this->writer->write(
-            $formatter,
-            $this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales)),
-            static fn (TranslationFile $file): string => $formatter->formatOver($file, $base),
-        );
+        [$file, $untranslated] = $this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales));
+
+        return $this->writer->write($formatter, $file, static fn (TranslationFile $file): string => $formatter->formatOver($file, $base), $untranslated);
     }
 
     /**
@@ -194,11 +196,9 @@ final readonly class FileService
             throw FormatCannotMergeException::withTemplate($format);
         }
 
-        return $this->writer->write(
-            $formatter,
-            $this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales)),
-            static fn (TranslationFile $file): string => $formatter->formatOverTemplate($file, $base, $template),
-        );
+        [$file, $untranslated] = $this->translationFile($formatter, $name, $this->baseLocales($formatter, $name, $base, $locales));
+
+        return $this->writer->write($formatter, $file, static fn (TranslationFile $file): string => $formatter->formatOverTemplate($file, $base, $template), $untranslated);
     }
 
     public function findFile(string $fileName): Path|null
@@ -274,9 +274,12 @@ final readonly class FileService
      *
      * @param list<string> $locales
      *
+     * @return array{TranslationFile, list<UnwrittenMessage>} the file, and the messages left out of it: no provider
+     *                                                        translated them
+     *
      * @throws TranslatorExceptionInterface
      */
-    private function translationFile(FormatterInterface $formatter, string $name, array $locales): TranslationFile
+    private function translationFile(FormatterInterface $formatter, string $name, array $locales): array
     {
         $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
         $locales = array_values(array_unique($locales));
@@ -290,6 +293,7 @@ final readonly class FileService
         $wanted = $languages === FileLanguages::One ? $locales : array_values(array_unique([$sourceLocale, ...$locales]));
         $markup = self::markup($formatter);
         $trees = [];
+        $untranslated = [];
 
         foreach ($wanted as $locale) {
             if ($locale !== $sourceLocale) {
@@ -301,10 +305,10 @@ final readonly class FileService
                 $this->memory->translateMissing($items, $locale, $markup);
             }
 
-            $trees[$locale] = $this->loadBranch($root->id, $locale, $markup);
+            $trees[$locale] = $this->loadBranch($root->id, $locale, $markup, $untranslated);
         }
 
-        return new TranslationFile($sourceLocale, $trees);
+        return [new TranslationFile($sourceLocale, $trees), $untranslated];
     }
 
     /**
@@ -573,16 +577,30 @@ final readonly class FileService
     }
 
     /**
+     * The messages under $pathId in $locale. A message no provider translates is left out, as if not translated
+     * yet, and put into $untranslated: one text must not cost the file. (The source is never translated.).
+     *
+     * @param list<UnwrittenMessage> $untranslated
+     * @param list<string> $keys the path to $pathId
+     *
      * @throws TranslatorExceptionInterface
      */
-    private function loadBranch(PathId $pathId, string $locale, Markup|null $markup): FilePathContainer
+    private function loadBranch(PathId $pathId, string $locale, Markup|null $markup, array &$untranslated, array $keys = []): FilePathContainer
     {
         $children = [];
 
         foreach ($this->readPaths->listByParentId($pathId) as $path) {
-            $children[$path->value] = $path->groupId === null
-                ? $this->loadBranch($path->id, $locale, $markup)
-                : $this->loadMessage($path, $locale, $markup);
+            if ($path->groupId === null) {
+                $children[$path->value] = $this->loadBranch($path->id, $locale, $markup, $untranslated, [...$keys, $path->value]);
+
+                continue;
+            }
+
+            try {
+                $children[$path->value] = $this->loadMessage($path, $locale, $markup);
+            } catch (TranslationFailedException $exception) {
+                $untranslated[] = new UnwrittenMessage([...$keys, $path->value], $locale, $exception);
+            }
         }
 
         return new FilePathContainer(children: $children);

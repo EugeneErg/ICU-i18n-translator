@@ -58,7 +58,7 @@ final class UnwritableMessagesTest extends TestCase
             $this->assertSame('{"source":"en","ru":{"a":"Привет"}}', $exception->content);
             $this->assertSame(['b ru'], self::keys($exception));
             $this->assertInstanceOf(NoFormException::class, $exception->messages[0]->reason);
-            $this->assertSame('The format cannot write these translations: b (ru): "|" has no form: Пока | до встречи.', $exception->getMessage());
+            $this->assertSame('These translations are left out of the file: b (ru): "|" has no form: Пока | до встречи.', $exception->getMessage());
         }
     }
 

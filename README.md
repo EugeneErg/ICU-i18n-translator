@@ -569,9 +569,10 @@ $po = $translator->updateFileFromTemplate('po', 'shop', file_get_contents('shop-
 
 It needs a format implementing `TemplateMergingFormatterInterface` (`FormatCannotMergeException` otherwise).
 
-A translation the format cannot write — a provider put `|` into a Laravel line, say — does not cost the whole file.
-It is left out, as if it were not translated yet (Laravel then shows the text of its fallback language), and the
-rest of the file comes with `UnwritableMessagesException`, which says what was left out and why:
+A translation the format cannot write — a provider put `|` into a Laravel line, say — does not cost the whole file,
+and neither does a text no provider translates (every model broke one of its placeholders). It is left out, as if it
+were not translated yet (Laravel then shows the text of its fallback language), the next call asks for it again, and
+the rest of the file comes with `UnwritableMessagesException`, which says what was left out and why:
 
 ```php
 use EugeneErg\IcuI18nTranslator\Exceptions\UnwritableMessagesException;
@@ -581,13 +582,16 @@ try {
 } catch (UnwritableMessagesException $e) {
     $content = $e->content;          // the file without them
     foreach ($e->messages as $message) {
-        // $message->key() "files", $message->locale "ru", $message->reason the formatter's exception
+        // $message->key() "files", $message->locale "ru", $message->reason: the formatter's exception,
+        // or TranslationFailedException with the last provider's
     }
 }
 ```
 
 Each translation is then tried alone to find those that fail; a failure no translation has alone (a message of the
-source, the file as a whole) is thrown as it was.
+source, the file as a whole) is thrown as it was. A batch nothing of which any provider translated is thrown too
+(`TranslationFailedException`): that is the providers failing — down, out of their quota — not a text, and asking
+again for every text would only wait for them.
 
 ### Browse and edit translations
 
@@ -685,7 +689,10 @@ final class DeepLTranslator implements BatchTranslatorInterface
 ```
 
 Other providers receive the texts one by one. Failures are handled per text: a text that a provider spoils
-(lost placeholder, wrong number of results, exception) is asked from the next provider, the rest is kept.
+(lost placeholder, wrong number of results, exception) is asked from the next provider, the rest is kept. A batch
+provider that translated some texts and not the others throws `PartialBatchException` with the ones it did (by their
+position in the batch) and the reason: only the rest goes to the next provider, where any other exception costs the
+whole batch.
 
 ### Whole messages
 
@@ -777,7 +784,8 @@ All exceptions implement `TranslatorExceptionInterface`:
 | `MalformedMarkupException` | A translator repeated a tag or broke the nesting of the markup (the cause of `TranslationFailedException`); a subclass of `IncorrectTransferPatternException` |
 | `InvalidLocaleException` | An empty or malformed locale |
 | `InvalidPaginationException` | `getGroups()`/`getFiles()` called with a page or page size below 1 |
-| `UnwritableMessagesException` | `getFile()`/`updateFile()`/`updateFileFromTemplate()`: the format cannot write some translations; `$content` is the file without them, `$messages` what was left out and why |
+| `UnwritableMessagesException` | `getFile()`/`updateFile()`/`updateFileFromTemplate()`: some translations are left out — the format cannot write them, or no provider made them; `$content` is the file without them, `$messages` what was left out and why |
+| `PartialBatchException` | thrown by a batch provider: the texts it translated (`$translated`, by position) are kept, the rest go to the next provider |
 | `UnsupportedLanguagesException` | `getFile()` asked for more languages than the format holds, or for none |
 | `SourceLanguageMissingException` | `addFile()` of a file without its source language (a translation: use `importTranslations()`) |
 

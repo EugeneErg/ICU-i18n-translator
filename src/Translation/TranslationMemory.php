@@ -6,6 +6,8 @@ namespace EugeneErg\IcuI18nTranslator\Translation;
 
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
+use EugeneErg\IcuI18nTranslator\Exceptions\PartiallyTranslatedException;
+use EugeneErg\IcuI18nTranslator\Exceptions\TranslationFailedException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\ImportMode;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
@@ -17,6 +19,8 @@ use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterf
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
+
+use function count;
 
 /**
  * Stored translations of message variants: reuse what exists, translate what is missing.
@@ -191,12 +195,33 @@ final readonly class TranslationMemory
 
         foreach ($buckets as $bucket) {
             $texts = array_keys($bucket['texts']);
-            $translated = array_combine(
-                $texts,
-                $this->variantTranslator->translateMany(array_values($bucket['texts']), $bucket['fromLocale'], $locale, $bucket['context'], $markup),
-            );
+
+            try {
+                $translations = $this->variantTranslator->translateMany(array_values($bucket['texts']), $bucket['fromLocale'], $locale, $bucket['context'], $markup);
+            } catch (PartiallyTranslatedException $partial) {
+                // what no provider translated stays untranslated: asked again on its own when its message is read
+                $translations = $partial->translated;
+            } catch (TranslationFailedException $failure) {
+                // a lone text no provider translates is that text's; nothing of a batch, the providers' (down, out of
+                // their quota): the call fails rather than ask again for every text
+                if (count($texts) > 1) {
+                    throw $failure;
+                }
+
+                $translations = [];
+            }
+
+            $translated = [];
+
+            foreach ($translations as $index => $types) {
+                $translated[$texts[$index]] = $types;
+            }
 
             foreach ($bucket['items'] as ['item' => $item, 'text' => $text, 'sampled' => $sampled]) {
+                if (!isset($translated[$text])) {
+                    continue;
+                }
+
                 $types = $sampled === null ? $translated[$text] : $sampled->restore($translated[$text]);
 
                 if ($types !== null) {
