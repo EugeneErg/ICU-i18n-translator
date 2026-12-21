@@ -9,8 +9,8 @@ use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use function implode;
 
 /**
- * A translation the format of a file cannot write ("|" in a Laravel line, say): left out of the file, as if it
- * were not translated yet.
+ * A translation left out of a file, as if it were not translated yet: its format cannot write it ("|" in a Laravel
+ * line, say), or no provider made it. $reason says which.
  */
 final readonly class UnwrittenMessage
 {

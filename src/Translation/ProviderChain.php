@@ -8,6 +8,8 @@ use Closure;
 use EugeneErg\IcuI18nTranslator\BatchTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\Exceptions\LostPlaceholderException;
+use EugeneErg\IcuI18nTranslator\Exceptions\PartialBatchException;
+use EugeneErg\IcuI18nTranslator\Exceptions\PartiallyTranslatedPatternsException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslationFailedException;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnexpectedTranslateDirectionException;
 use EugeneErg\IcuI18nTranslator\TranslatorInterface;
@@ -104,6 +106,7 @@ final readonly class ProviderChain
      *
      * @return list<list<string|Variable>> translations in the same order
      *
+     * @throws PartiallyTranslatedPatternsException some texts translated, no provider translated the others
      * @throws TranslationFailedException|UnexpectedTranslateDirectionException
      */
     public function translateMany(array $patterns, string $fromLocale, string $toLocale, string|null $context, Closure|null $accept = null): array
@@ -146,7 +149,8 @@ final readonly class ProviderChain
             throw new UnexpectedTranslateDirectionException();
         }
 
-        throw self::failed($failure);
+        // what was translated is kept: one text no provider translates must not cost the others
+        throw $results === [] ? self::failed($failure) : new PartiallyTranslatedPatternsException($results, self::failed($failure));
     }
 
     /**
@@ -210,6 +214,17 @@ final readonly class ProviderChain
         if ($provider instanceof BatchTranslatorInterface && count($pending) > 1) {
             try {
                 $translated = $provider->translateBatch(array_values($pending), $fromLocale, $toLocale, $context);
+            } catch (PartialBatchException $partial) {
+                // the texts it translated are kept; the others fail with its reason
+                $reason = $partial->getPrevious() instanceof Exception ? $partial->getPrevious() : $partial;
+
+                foreach (array_keys($pending) as $position => $index) {
+                    $result[$index] = isset($partial->translated[$position])
+                        ? self::attempt(static fn (): array => $checked($index, $partial->translated[$position]))
+                        : $reason;
+                }
+
+                return $result;
             } catch (Exception $exception) {
                 return array_map(static fn (): Exception => $exception, $pending);
             }
