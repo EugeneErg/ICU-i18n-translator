@@ -272,10 +272,11 @@ final readonly class FileService
      * (XLIFF, PO) contributes only its translations.
      *
      * @param list<string> $only normalized; the languages to take, every language of the file when empty
+     * @param list<string> $except keys to leave as they are stored
      *
      * @throws TranslatorExceptionInterface
      */
-    public function importTranslations(string $format, string $name, string $content, string $locale, array $only = [], ImportMode $mode = ImportMode::Manual): ImportResult
+    public function importTranslations(string $format, string $name, string $content, string $locale, array $only = [], ImportMode $mode = ImportMode::Manual, array $except = []): ImportResult
     {
         $formatter = $this->formatter($format);
         $file = $formatter->parse($content, $locale);
@@ -286,7 +287,7 @@ final readonly class FileService
             $target = $this->locales->normalize($target);
 
             if ($only === [] || in_array($target, $only, true)) {
-                $result = $result->merge($this->import($tree, $translations, $target, self::markup($formatter), $mode));
+                $result = $result->merge($this->import($tree, $translations, $target, self::markup($formatter), $mode, $except));
             }
         }
 
@@ -579,13 +580,16 @@ final readonly class FileService
     }
 
     /**
+     * @param list<string> $except
+     *
      * @throws TranslatorExceptionInterface
      */
-    private function import(StoredNode $tree, FilePathContainer $translations, string $locale, Markup|null $markup, ImportMode $mode): ImportResult
+    private function import(StoredNode $tree, FilePathContainer $translations, string $locale, Markup|null $markup, ImportMode $mode, array $except = []): ImportResult
     {
         $skipped = [];
         $found = [];
         self::pair($translations, $tree, '', $found, $skipped);
+        $found = array_diff_key($found, array_flip($except));
         $stored = $this->memory->open(self::messages($tree), [$locale]);
         $slots = [];
 

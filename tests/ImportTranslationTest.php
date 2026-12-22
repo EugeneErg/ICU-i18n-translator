@@ -7,8 +7,10 @@ namespace Tests;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\IcuJsonFormatter;
 use Tests\Support\TranslatorFactory;
 
 use const JSON_UNESCAPED_UNICODE;
@@ -21,6 +23,20 @@ use const JSON_UNESCAPED_UNICODE;
 final class ImportTranslationTest extends TestCase
 {
     private const POSTS = '{count, plural, one {# post} other {# posts}}';
+
+    #[Test]
+    public function theKeysOfExceptStayAsTheyAreStored(): void
+    {
+        $memory = new InMemoryTranslator(['json' => new IcuJsonFormatter()], ['Hello' => 'Привет', 'Bye' => 'Пока']);
+        $translator = $memory->translator;
+        $translator->addFile('json', 'm', '{"a":{"hello":"Hello"},"404":"Bye"}', 'en');
+
+        $result = $translator->importTranslations('json', 'm', '{"a":{"hello":"Старый привет"},"404":"Старое пока"}', 'ru', except: ['a.hello', '404']);
+
+        $this->assertSame([[], []], [$result->imported, $result->skipped]);
+        $this->assertSame('{"a":{"hello":"Привет"},"404":"Пока"}', $translator->getFile('json', 'm', 'ru'));
+        $this->assertSame(['a.hello', '404'], $translator->getMachineKeys('m', 'ru'));
+    }
 
     #[Test]
     public function importsTranslationsByKey(): void
