@@ -48,6 +48,16 @@ final readonly class InMemoryTranslateRepository implements ReadTranslateReposit
         ));
     }
 
+    public function linksTo(array $translateIds): array
+    {
+        $ids = array_map(static fn (TranslateId $id): string => $id->value, $translateIds);
+
+        return array_values(array_filter(
+            $this->store->groupTranslates,
+            static fn (GroupTranslate $link): bool => in_array($link->translate->id->value, $ids, true),
+        ));
+    }
+
     public function createMany(array $patterns, string $locale): array
     {
         return array_map(function (string $pattern) use ($locale): Translate {

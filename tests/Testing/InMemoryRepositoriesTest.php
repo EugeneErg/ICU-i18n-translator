@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Testing;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\GroupKey;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewGroup;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewPath;
 use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
@@ -32,8 +33,8 @@ final class InMemoryRepositoriesTest extends TestCase
             new NewGroup('Hello', 'Hello', 'de'),
         ]);
 
-        $this->assertSame([$first, $menu], $groups->findByPatterns(['Hello', 'Bye'], 'en'));
-        $this->assertSame([$first, $menu, $german], $groups->findByPatterns(['Hello']));
+        $this->assertSame([$first, $menu], $groups->findByKeys([new GroupKey('Hello'), new GroupKey('Hello', 'menu'), new GroupKey('Bye')], 'en'));
+        $this->assertSame([$first, $german], $groups->findByKeys([new GroupKey('Hello')]));
         $this->assertSame([$menu], $groups->list(1, 1));
 
         $groups->delete($first->id);
@@ -71,6 +72,7 @@ final class InMemoryRepositoriesTest extends TestCase
 
         $this->assertSame([$first, $second], $translates->links([$group->id], ['ru', 'de']));
         $this->assertSame([], $translates->links([$group->id], ['de']));
+        $this->assertSame([$second], $translates->linksTo([$machine->id]));
         $this->assertSame([$manual], $translates->findMany(['Привет', 'Пока'], 'ru'));
         $this->assertSame($machine, $translates->findByPattern('Здравствуй'));
 

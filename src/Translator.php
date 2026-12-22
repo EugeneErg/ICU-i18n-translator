@@ -99,6 +99,7 @@ readonly class Translator
             $readPathRepository,
             $writePathRepository,
             $readGroupRepository,
+            $readTranslateRepository,
             $writeGroupRepository,
             $memory,
             $icu,

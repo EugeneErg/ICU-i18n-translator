@@ -150,9 +150,10 @@ class DoctrineGroupRepository implements
     ReadGroupRepositoryInterface,
     WriteGroupRepositoryInterface
 {
-    public function findByPatterns(array $originalPatterns, ?string $locale = null): array
+    public function findByKeys(array $keys, ?string $locale = null): array
     {
-        // SELECT ... WHERE original_pattern IN (?, ?, …) AND (locale = ? OR ? IS NULL)
+        // $keys are pairs of a text and its context: a hash of both makes them one indexed column
+        // SELECT ... WHERE hash IN (?, ?, …) AND (locale = ? OR ? IS NULL) ORDER BY id
     }
 
     public function createMany(array $groups): array
@@ -777,12 +778,12 @@ to the ICU spelling once, e.g. `UPDATE … SET locale = 'en_US' WHERE locale = '
 
 | Was | Is |
 |---|---|
-| `ReadGroup::find()`, `findByPattern()` | `findMany()`, `findByPatterns()` (in every context) |
+| `ReadGroup::find()`, `findByPattern()` | `findMany()`, `findByKeys(list<GroupKey>)` |
 | `WriteGroup::create()` | `createMany(list<NewGroup>)` |
 | `ReadPath::findById()`, `findChild()`, `listByParentId()` | `find()`, `listByParentIds()` |
 | `WritePath::create()`, `delete()` | `createMany(list<NewPath>)`, `deleteMany()` |
 | `ReadTranslate::find()` | `findByPattern()` (any language), `findMany()` |
-| `ReadTranslate::findByGroup()`, `groupListByKey()`, `keysListByKey()`, `groupLinksByKey()` | `links()` |
+| `ReadTranslate::findByGroup()`, `groupListByKey()`, `keysListByKey()`, `groupLinksByKey()` | `links()`, `linksTo()` |
 | `WriteTranslate::create()` | `createMany()` |
 | `WriteGroupTranslate::create()`, `deleteByGroupId()` | `createMany()`, `deleteMany()` |
 

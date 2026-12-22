@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\IcuI18nTranslator\Services;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\GroupKey;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewGroup;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
@@ -120,13 +121,7 @@ final readonly class MessageService
 
     private function group(Types $types, string|null $locale, string|null $context): Group|null
     {
-        foreach ($this->readGroups->findByPatterns([(string) $types], $locale) as $group) {
-            if ($group->context === $context) {
-                return $group;
-            }
-        }
-
-        return null;
+        return $this->readGroups->findByKeys([new GroupKey((string) $types, $context)], $locale)[0] ?? null;
     }
 
     private function create(Types $types, Cases $cases, string $locale, string|null $context): Group

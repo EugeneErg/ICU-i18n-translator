@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\GroupKey;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewGroup;
@@ -12,7 +13,9 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewPath;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\UnwrittenMessage;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
+use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
+use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatCannotMergeException;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
@@ -32,6 +35,7 @@ use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\TemplateMergingFormatterInterface;
@@ -41,6 +45,7 @@ use EugeneErg\IcuI18nTranslator\Translation\StoredTranslations;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
+use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
 use EugeneErg\ICUMessageFormatParser\Assembler\TreeCasesAssembler;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
@@ -69,6 +74,7 @@ final readonly class FileService
         private ReadPathRepositoryInterface $readPaths,
         private WritePathRepositoryInterface $writePaths,
         private ReadGroupRepositoryInterface $readGroups,
+        private ReadTranslateRepositoryInterface $readTranslates,
         private WriteGroupRepositoryInterface $writeGroups,
         private TranslationMemory $memory,
         private IcuMessages $icu,
@@ -500,38 +506,35 @@ final readonly class FileService
             return [];
         }
 
-        $id = static fn (string $pattern, string|null $context): string => ($context === null ? '' : "\1" . $context) . "\0" . $pattern;
+        $id = static fn (Group|GroupKey $key): string => $key->originalPattern . "\0" . ($key->context === null ? '' : "\1" . $key->context);
+        $keys = array_map(static fn (array $message): GroupKey => new GroupKey((string) $message['types'], $message['context']), $messages);
         $wanted = [];
 
-        foreach ($messages as $key => ['types' => $types, 'context' => $context]) {
-            $wanted[$key] = $id((string) $types, $context);
+        foreach ($keys as $key) {
+            $wanted[$id($key)] = $key;
         }
 
-        $patterns = array_map(static fn (array $message): string => (string) $message['types'], $messages);
         $found = [];
 
-        foreach ($this->readGroups->findByPatterns(array_values(array_unique($patterns)), $locale) as $group) {
-            $found[$id($group->originalPattern, $group->context)] ??= $group;
+        foreach ($this->readGroups->findByKeys(array_values($wanted), $locale) as $group) {
+            $found[$id($group)] = $group;
         }
 
-        $new = [];
+        $new = array_map(
+            fn (GroupKey $key): NewGroup => new NewGroup(
+                $key->originalPattern,
+                (string) $this->icu->cases($this->icu->parse($key->originalPattern))->variator,
+                $locale,
+                $key->context,
+            ),
+            array_values(array_diff_key($wanted, $found)),
+        );
 
-        foreach ($wanted as $key => $name) {
-            if (!isset($found[$name]) && !isset($new[$name])) {
-                $new[$name] = new NewGroup(
-                    $patterns[$key],
-                    (string) $this->icu->cases($messages[$key]['types'])->variator,
-                    $locale,
-                    $messages[$key]['context'],
-                );
-            }
+        foreach ($new === [] ? [] : $this->writeGroups->createMany($new) as $group) {
+            $found[$id($group)] = $group;
         }
 
-        foreach ($new === [] ? [] : $this->writeGroups->createMany(array_values($new)) as $group) {
-            $found[$id($group->originalPattern, $group->context)] = $group;
-        }
-
-        return array_map(static fn (string $name): Group => $found[$name], $wanted);
+        return array_map(static fn (GroupKey $key): Group => $found[$id($key)], $keys);
     }
 
     /**
@@ -640,23 +643,35 @@ final readonly class FileService
         foreach ($slots as $key => $texts) {
             $group = $found[$key]['node']->group;
 
-            if ($group !== null && array_diff_key($texts, $stored->of($group, $locale)) !== []) {
-                $new[$group->locale][$group->originalPattern] = $group->originalPattern;
+            foreach ($group === null ? [] : array_diff_key($texts, $stored->of($group, $locale)) as ['types' => $types]) {
+                $new[] = (string) $types;
             }
+        }
+
+        $translates = $new === [] ? [] : $this->readTranslates->findMany(array_values(array_unique($new)), $locale);
+        $links = array_values(array_filter(
+            $translates === [] ? [] : $this->readTranslates->linksTo(array_map(static fn (Translate $translate): TranslateId => $translate->id, $translates)),
+            static fn (GroupTranslate $link): bool => $link->sourceId !== null,
+        ));
+        $groups = [];
+
+        foreach ($links as $link) {
+            $groups[$link->groupId->value] = $link->groupId;
+        }
+
+        $patterns = [];
+
+        foreach ($groups === [] ? [] : $this->readGroups->findMany(array_values($groups)) as $group) {
+            $patterns[$group->id->value] = $group->originalPattern;
         }
 
         $result = [];
 
-        foreach ($new as $sourceLocale => $patterns) {
-            $groups = $this->readGroups->findByPatterns(array_values($patterns), $sourceLocale);
-            $others = $this->memory->open($groups, [$locale]);
+        foreach ($links as $link) {
+            $pattern = $patterns[$link->groupId->value] ?? null;
 
-            foreach ($groups as $group) {
-                foreach ($others->of($group, $locale) as $slot => $text) {
-                    if ($text->machine) {
-                        $result[$group->originalPattern . "\0" . $slot . "\0" . $text->pattern] = true;
-                    }
-                }
+            if ($pattern !== null) {
+                $result[$pattern . "\0" . $link->key . "\0" . $link->translate->pattern] = true;
             }
         }
 

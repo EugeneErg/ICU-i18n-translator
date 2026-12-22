@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\IcuI18nTranslator\Testing;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\GroupKey;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewGroup;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
@@ -11,7 +12,6 @@ use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 
 use function array_slice;
-use function in_array;
 
 final readonly class InMemoryGroupRepository implements ReadGroupRepositoryInterface, WriteGroupRepositoryInterface
 {
@@ -24,11 +24,14 @@ final readonly class InMemoryGroupRepository implements ReadGroupRepositoryInter
         return array_values(array_filter(array_map(fn (GroupId $id): Group|null => $this->store->groups[$id->value] ?? null, $ids)));
     }
 
-    public function findByPatterns(array $originalPatterns, string|null $locale = null): array
+    public function findByKeys(array $keys, string|null $locale = null): array
     {
         return array_values(array_filter(
             $this->store->groups,
-            static fn (Group $group): bool => in_array($group->originalPattern, $originalPatterns, true) && ($locale === null || $group->locale === $locale),
+            static fn (Group $group): bool => ($locale === null || $group->locale === $locale) && array_filter(
+                $keys,
+                static fn (GroupKey $key): bool => $key->originalPattern === $group->originalPattern && $key->context === $group->context,
+            ) !== [],
         ));
     }
 
