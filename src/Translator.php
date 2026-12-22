@@ -74,8 +74,9 @@ readonly class Translator
     ) {
         $this->locales = new LocaleNormalizer();
         $icu = new IcuMessages($parser);
+        $texts = new ProviderChain(array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof TranslatorInterface)));
         $variantTranslator = new VariantTranslator(
-            new ProviderChain(array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof TranslatorInterface))),
+            $texts,
             $icu,
             glossary: $glossary,
         );
@@ -86,6 +87,7 @@ readonly class Translator
             $mapper,
             $icu,
             glossary: $glossary,
+            texts: $texts,
         );
 
         $this->messages = new MessageService(

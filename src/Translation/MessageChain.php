@@ -10,7 +10,9 @@ use EugeneErg\IcuI18nTranslator\Glossary;
 use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
+use EugeneErg\IcuI18nTranslator\Plural\SampledVariant;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
+use EugeneErg\IcuI18nTranslator\Plural\WiderForms;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use Exception;
@@ -38,6 +40,8 @@ final readonly class MessageChain
         private MarkedText $marked = new MarkedText(),
         private Glossary $glossary = new Glossary(),
         private Words $words = new Words(),
+        private WiderForms $widerForms = new WiderForms(),
+        private ProviderChain $texts = new ProviderChain([]),
     ) {
     }
 
@@ -145,7 +149,8 @@ final readonly class MessageChain
             return false;
         }
 
-        $variants = $this->icu->cases($original)->types;
+        $cases = $this->icu->cases($original);
+        $variants = $cases->types;
 
         foreach ($slots as $slot => $types) {
             $variant = $variants[SlotKey::base((string) $slot)];
@@ -159,12 +164,34 @@ final readonly class MessageChain
             }
         }
 
+        // "Delete this file?" for a form that is 21 files too: the variants path has it translated with a number of the
+        // form, when there is a provider of texts; without one, a text right for 1 at least is better than none
+        $oneNumber = $this->texts->canTranslate($locale, $group->locale) ? $this->widerForms->of($cases, $group->locale, $locale) : [];
+
         foreach ($slots as $slot => $types) {
             $slot = (string) $slot;
             $key = SlotKey::base($slot);
 
+            if (isset($oneNumber[$slot]) && !$this->showsNumbers($types, $oneNumber[$slot])) {
+                continue;
+            }
+
             if (isset($missing[$key])) { // what a person wrote stays, with its plural forms
                 $stored->writeMachine($group, $slot, $types, $locale, $missing[$key]);
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param string $form the slot of a wider form, with the plurals whose number the text has to show
+     */
+    private function showsNumbers(Types $types, string $form): bool
+    {
+        foreach (SlotKey::parts($form) as [, $variable]) {
+            if (!SampledVariant::showsNumber($types, $variable)) {
+                return false;
             }
         }
 

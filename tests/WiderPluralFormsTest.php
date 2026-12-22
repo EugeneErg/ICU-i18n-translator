@@ -4,12 +4,21 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupTranslateRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryPathRepository;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslateRepository;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
+use EugeneErg\IcuI18nTranslator\Translator;
+use EugeneErg\ICUMessageFormatParser\Parser;
 use MessageFormatter;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\CallbackMessageTranslator;
+use Tests\Support\IcuJsonFormatter;
 use Tests\Support\MarkupJsonFormatter;
 use Tests\Support\TranslatorFactory;
 
@@ -170,6 +179,47 @@ final class WiderPluralFormsTest extends TestCase
 
         $this->assertStringContainsString('one {Один товар}', $file);
         $this->assertSame([], $memory->translator->importTranslations('html', 'messages', $file, 'ru')->skipped, 'the file can be read back');
+    }
+
+    #[Test]
+    public function aModelThatWroteTheFormForOneNumberIsNotTakenForIt(): void
+    {
+        $model = new CallbackMessageTranslator(static fn (SourceMessage $message): string => '{n, plural, one {Этот товар} few {# товарика} many {# товариков} other {# товариков}}');
+        $factory = new TranslatorFactory(self::DICTIONARY, providers: [$model]);
+        $factory->translator->addFile('json', 'messages', self::json(self::ITEMS), 'en');
+
+        $this->assertSame(
+            self::json('{n, plural, one {# товар} few {# товарика} other {# товариков}}'),
+            $factory->translator->getFile('json', 'messages', 'ru'),
+            'the rest of its answer is',
+        );
+        $this->assertSame('21 items', $factory->machine->requests[0]);
+    }
+
+    #[Test]
+    public function aModelThatShowsTheNumberIsTakenWhole(): void
+    {
+        $answer = '{n, plural, one {# товарик} few {# товарика} many {# товариков} other {# товара}}';
+        $model = new CallbackMessageTranslator(static fn (SourceMessage $message): string => $answer);
+        $factory = new TranslatorFactory(self::DICTIONARY, providers: [$model]);
+
+        $this->assertSame('21 товарик', $factory->translator->translateMessage(self::ITEMS, ['n' => 21], 'ru', 'en'));
+        $this->assertSame([], $factory->machine->requests);
+    }
+
+    #[Test]
+    public function withoutAProviderOfTextsTheModelIsTaken(): void
+    {
+        $answer = '{n, plural, one {Этот товар} few {# товара} many {# товаров} other {# товара}}';
+        $store = new InMemoryStore();
+        $groups = new InMemoryGroupRepository($store);
+        $translates = new InMemoryTranslateRepository($store);
+        $paths = new InMemoryPathRepository($store);
+        $model = new CallbackMessageTranslator(static fn (SourceMessage $message): string => $answer);
+        $translator = new Translator($groups, $groups, $translates, $translates, new InMemoryGroupTranslateRepository($store), $paths, $paths, new Parser(), [$model], ['json' => new IcuJsonFormatter()]);
+        $translator->addFile('json', 'messages', self::json(self::ITEMS), 'en');
+
+        $this->assertStringContainsString('one {Этот товар}', $translator->getFile('json', 'messages', 'ru'));
     }
 
     #[Test]
