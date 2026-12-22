@@ -18,7 +18,7 @@ what is already there.
 - **Any provider**, tried in order: DeepL, Google Cloud, Azure, Amazon, LibreTranslate on your own server, Claude
   or any OpenAI-compatible language model, or the free Google endpoint for drafts.
 
-Documentation: **https://eugeneerg.github.io/icu-i18n-docs/** — itself translated by this library.
+Documentation: **https://eugeneerg.github.io/docs/icu-i18n/** — itself translated by this library.
 
 ## In five minutes
 
