@@ -5,17 +5,16 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Repositories;
 
 use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
-use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
-use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
 
 interface WriteGroupTranslateRepositoryInterface
 {
-    public function create(
-        GroupId $groupId,
-        TranslateId $translateId,
-        string $key,
-        TranslateId|null $sourceId = null,
-    ): GroupTranslate;
+    /**
+     * @param list<GroupTranslate> $links
+     */
+    public function createMany(array $links): void;
 
-    public function deleteByGroupId(GroupId $groupId, string|null $key = null, string|null $locale = null): void;
+    /**
+     * @param list<GroupTranslate> $links as they were read: a link is its group, key and translate
+     */
+    public function deleteMany(array $links): void;
 }

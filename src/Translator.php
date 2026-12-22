@@ -20,6 +20,7 @@ use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Services\CatalogService;
 use EugeneErg\IcuI18nTranslator\Services\FileService;
+use EugeneErg\IcuI18nTranslator\Services\FileTree;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\IcuI18nTranslator\Services\LocaleNormalizer;
 use EugeneErg\IcuI18nTranslator\Services\MessageService;
@@ -79,8 +80,6 @@ readonly class Translator
         $mapper = new TranslatedMessageMapper($parser, $localeVariator);
         $messageChain = new MessageChain(
             array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof MessageTranslatorInterface)),
-            $readTranslateRepository,
-            $memory,
             $mapper,
             $icu,
         );
@@ -96,11 +95,12 @@ readonly class Translator
             $localeVariator,
         );
         $this->files = new FileService(
+            new FileTree($readPathRepository, $writePathRepository, $readGroupRepository),
             $readPathRepository,
             $writePathRepository,
             $readGroupRepository,
-            $writeGroupRepository,
             $readTranslateRepository,
+            $writeGroupRepository,
             $memory,
             $icu,
             $localeVariator,
@@ -114,6 +114,7 @@ readonly class Translator
             $readTranslateRepository,
             $writeTranslateRepository,
             $writeGroupTranslateRepository,
+            $memory,
             $icu,
             $localeVariator,
         );
@@ -157,11 +158,25 @@ readonly class Translator
      * for a file in one language; formats such as XLIFF name it themselves). Other languages
      * the file holds are imported as translations.
      *
+     * A context tells apart the same text with two meanings: "Open" of a menu and "Open" of an order. Each context of
+     * a text has a translation of its own.
+     *
+     * @param string|null $context of the whole file
+     * @param array<array-key, string> $contexts of some of its messages, by key: ["status.*" => "state of an order"]; "*"
+     *                                           is any part of a key, and the first that fits counts. For formats that
+     *                                           cannot say it themselves (PHP arrays, JSON)
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function addFile(string $format, string $name, string $content, string $locale, string|null $context = null): ImportResult
-    {
-        return $this->files->addFile($format, $name, $content, $this->locales->normalize($locale), $context);
+    public function addFile(
+        string $format,
+        string $name,
+        string $content,
+        string $locale,
+        string|null $context = null,
+        array $contexts = [],
+    ): ImportResult {
+        return $this->files->addFile($format, $name, $content, $this->locales->normalize($locale), $context, $contexts);
     }
 
     /**

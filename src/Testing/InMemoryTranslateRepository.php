@@ -11,16 +11,18 @@ use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
 
+use function in_array;
+
 final readonly class InMemoryTranslateRepository implements ReadTranslateRepositoryInterface, WriteTranslateRepositoryInterface
 {
     public function __construct(private InMemoryStore $store)
     {
     }
 
-    public function find(string $pattern, string|null $locale = null): Translate|null
+    public function findByPattern(string $pattern): Translate|null
     {
         foreach ($this->store->translates as $translate) {
-            if ($translate->pattern === $pattern && ($locale === null || $translate->locale === $locale)) {
+            if ($translate->pattern === $pattern) {
                 return $translate;
             }
         }
@@ -28,51 +30,41 @@ final readonly class InMemoryTranslateRepository implements ReadTranslateReposit
         return null;
     }
 
-    public function findByGroup(GroupId $groupId, string $key, string $locale): Translate|null
+    public function findMany(array $patterns, string $locale): array
     {
-        return $this->groupListByKey($groupId, $locale)[$key] ?? null;
+        return array_values(array_filter(
+            $this->store->translates,
+            static fn (Translate $translate): bool => $translate->locale === $locale && in_array($translate->pattern, $patterns, true),
+        ));
     }
 
-    public function groupListByKey(GroupId $groupId, string $locale): array
+    public function links(array $groupIds, array $locales): array
     {
-        $result = [];
+        $ids = array_map(static fn (GroupId $id): string => $id->value, $groupIds);
 
-        foreach ($this->store->groupTranslates as $link) {
-            $translate = $this->store->translates[$link->translateId->value] ?? null;
-
-            if ($link->groupId->value === $groupId->value && $translate !== null && $translate->locale === $locale) {
-                $result[$link->key] = $translate;
-            }
-        }
-
-        return $result;
+        return array_values(array_filter(
+            $this->store->groupTranslates,
+            static fn (GroupTranslate $link): bool => in_array($link->groupId->value, $ids, true) && in_array($link->translate->locale, $locales, true),
+        ));
     }
 
-    public function groupLinksByKey(GroupId $groupId, string $locale): array
+    public function linksTo(array $translateIds): array
     {
-        $result = [];
+        $ids = array_map(static fn (TranslateId $id): string => $id->value, $translateIds);
 
-        foreach ($this->store->groupTranslates as $link) {
-            $translate = $this->store->translates[$link->translateId->value] ?? null;
-
-            if ($link->groupId->value === $groupId->value && $translate !== null && $translate->locale === $locale) {
-                $result[$link->key] = $link;
-            }
-        }
-
-        return $result;
+        return array_values(array_filter(
+            $this->store->groupTranslates,
+            static fn (GroupTranslate $link): bool => in_array($link->translate->id->value, $ids, true),
+        ));
     }
 
-    public function keysListByKey(GroupId $groupId, string $locale, array $keys): array
+    public function createMany(array $patterns, string $locale): array
     {
-        return array_intersect_key($this->groupListByKey($groupId, $locale), array_flip($keys));
-    }
+        return array_map(function (string $pattern) use ($locale): Translate {
+            $translate = new Translate(new TranslateId($this->store->nextId()), $pattern, $locale);
 
-    public function create(string $pattern, string $locale): Translate
-    {
-        $translate = new Translate(new TranslateId($this->store->nextId()), $pattern, $locale);
-
-        return $this->store->translates[$translate->id->value] = $translate;
+            return $this->store->translates[$translate->id->value] = $translate;
+        }, $patterns);
     }
 
     public function delete(TranslateId $translateId): void
@@ -82,9 +74,9 @@ final readonly class InMemoryTranslateRepository implements ReadTranslateReposit
         $links = [];
 
         foreach ($this->store->groupTranslates as $link) {
-            if ($link->translateId->value !== $translateId->value) {
+            if ($link->translate->id->value !== $translateId->value) {
                 $links[] = $link->sourceId?->value === $translateId->value
-                    ? new GroupTranslate($link->groupId, $link->translateId, $link->key, null)
+                    ? new GroupTranslate($link->groupId, $link->key, $link->translate)
                     : $link;
             }
         }

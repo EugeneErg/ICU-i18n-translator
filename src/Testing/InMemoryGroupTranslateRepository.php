@@ -6,8 +6,8 @@ namespace EugeneErg\IcuI18nTranslator\Testing;
 
 use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
-use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
-use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
+
+use function in_array;
 
 final readonly class InMemoryGroupTranslateRepository implements WriteGroupTranslateRepositoryInterface
 {
@@ -15,20 +15,22 @@ final readonly class InMemoryGroupTranslateRepository implements WriteGroupTrans
     {
     }
 
-    public function create(GroupId $groupId, TranslateId $translateId, string $key, TranslateId|null $sourceId = null): GroupTranslate
+    private static function id(GroupTranslate $link): string
     {
-        return $this->store->groupTranslates[] = new GroupTranslate($groupId, $translateId, $key, $sourceId);
+        return $link->groupId->value . "\0" . $link->translate->id->value . "\0" . $link->key;
     }
 
-    public function deleteByGroupId(GroupId $groupId, string|null $key = null, string|null $locale = null): void
+    public function createMany(array $links): void
     {
+        $this->store->groupTranslates = [...$this->store->groupTranslates, ...$links];
+    }
+
+    public function deleteMany(array $links): void
+    {
+        $ids = array_map(self::id(...), $links);
         $this->store->groupTranslates = array_values(array_filter(
             $this->store->groupTranslates,
-            fn (GroupTranslate $link): bool => !(
-                $link->groupId->value === $groupId->value
-                && ($key === null || $link->key === $key)
-                && ($locale === null || ($this->store->translates[$link->translateId->value] ?? null)?->locale === $locale)
-            ),
+            static fn (GroupTranslate $link): bool => !in_array(self::id($link), $ids, true),
         ));
     }
 }

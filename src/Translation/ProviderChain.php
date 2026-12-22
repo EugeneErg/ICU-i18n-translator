@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Translation;
 
 use Closure;
-use EugeneErg\IcuI18nTranslator\BatchTranslatorInterface;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceText;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationRequest;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationResult;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\Exceptions\LostPlaceholderException;
-use EugeneErg\IcuI18nTranslator\Exceptions\PartialBatchException;
-use EugeneErg\IcuI18nTranslator\Exceptions\PartiallyTranslatedPatternsException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslationFailedException;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnexpectedTranslateDirectionException;
 use EugeneErg\IcuI18nTranslator\TranslatorInterface;
@@ -19,10 +19,8 @@ use Exception;
 use function count;
 
 /**
- * Asks the translation providers in order. A provider that fails, changes the
- * argument placeholders or gives what the caller does not accept is skipped and the
- * next one able to translate is tried — for every text separately, so one bad text
- * of a batch does not discard the rest.
+ * Asks the translation providers in order. A text that a provider fails, whose argument placeholders it changes or
+ * that the caller does not accept goes to the next provider able to translate; the others are kept.
  *
  * @internal
  */
@@ -35,53 +33,23 @@ final readonly class ProviderChain
     {
     }
 
-    private static function failed(Exception|null $failure): TranslationFailedException
-    {
-        return new TranslationFailedException(
-            $failure === null ? 'All translation providers failed.' : 'All translation providers failed: ' . $failure->getMessage(),
-            0,
-            $failure,
-        );
-    }
-
-    /**
-     * @param callable(): list<string|Variable> $translate
-     *
-     * @return Exception|list<string|Variable>
-     */
-    private static function attempt(callable $translate): array|Exception
-    {
-        try {
-            return $translate();
-        } catch (Exception $exception) {
-            return $exception;
-        }
-    }
-
     /**
      * Every placeholder must come back, and no unknown one may appear.
      *
-     * @param array<string|Variable> $source
-     * @param array<string|Variable> $translated
-     *
-     * @return list<string|Variable>
-     *
      * @throws LostPlaceholderException
      */
-    private static function checked(array $source, array $translated): array
+    private static function check(SourceText $source, Translated $translated): void
     {
-        $expected = self::placeholders($source);
-        $actual = self::placeholders($translated);
+        $expected = self::placeholders($source->pattern);
+        $actual = self::placeholders($translated->pattern);
 
         if (array_values(array_unique($actual)) !== $expected) {
             throw new LostPlaceholderException($expected, $actual);
         }
-
-        return array_values($translated);
     }
 
     /**
-     * @param array<string|Variable> $pattern
+     * @param list<string|Variable> $pattern
      *
      * @return list<int>
      */
@@ -101,156 +69,99 @@ final readonly class ProviderChain
     }
 
     /**
-     * @param list<list<string|Variable>> $patterns
-     * @param (Closure(int, list<string|Variable>): void)|null $accept throws for a translation of the pattern at the index that does not fit
+     * The answer of a provider with what does not fit among the failures.
      *
-     * @return list<list<string|Variable>> translations in the same order
-     *
-     * @throws PartiallyTranslatedPatternsException some texts translated, no provider translated the others
-     * @throws TranslationFailedException|UnexpectedTranslateDirectionException
+     * @param array<int, SourceText> $texts
+     * @param (Closure(int, Translated): void)|null $accept
      */
-    public function translateMany(array $patterns, string $fromLocale, string $toLocale, string|null $context, Closure|null $accept = null): array
+    private static function checked(TranslationResult $result, array $texts, bool $detect, Closure|null $accept): TranslationResult
     {
-        if ($patterns === []) {
-            return [];
-        }
+        $translated = [];
+        $failures = [];
 
-        $pending = $patterns;
-        $results = [];
-        $failure = null;
-        $attempted = false;
-
-        foreach ($this->providers as $provider) {
-            if (!$provider->canTranslate($toLocale, $fromLocale)) {
-                continue;
-            }
-
-            $attempted = true;
-
-            foreach ($this->ask($provider, $pending, $fromLocale, $toLocale, $context, $accept) as $index => $translated) {
-                if ($translated instanceof Exception) {
-                    $failure = $translated;
-
-                    continue;
-                }
-
-                $results[$index] = $translated;
-                unset($pending[$index]);
-            }
-
-            if ($pending === []) {
-                ksort($results);
-
-                return array_values($results);
-            }
-        }
-
-        if (!$attempted) {
-            throw new UnexpectedTranslateDirectionException();
-        }
-
-        // what was translated is kept: one text no provider translates must not cost the others
-        throw $results === [] ? self::failed($failure) : new PartiallyTranslatedPatternsException($results, self::failed($failure));
-    }
-
-    /**
-     * @param list<string|Variable> $pattern
-     *
-     * @throws TranslationFailedException|UnexpectedTranslateDirectionException
-     */
-    public function translateWithDetect(array $pattern, string $toLocale, string|null $context): Translated
-    {
-        $failure = null;
-        $attempted = false;
-
-        foreach ($this->providers as $provider) {
-            if (!$provider->canTranslate($toLocale)) {
-                continue;
-            }
-
-            $attempted = true;
+        foreach ($texts as $index => $text) {
+            $answer = $result->translated[$index] ?? null;
 
             try {
-                $result = $provider->translateWithDetect($pattern, $toLocale, $context);
+                if ($answer === null) {
+                    throw $result->failures[$index] ?? new TranslationFailedException('The provider gave no translation.');
+                }
 
-                if ($result->locale === '') {
+                if ($detect && ($answer->locale ?? '') === '') {
                     throw new TranslationFailedException('The provider could not detect the language.');
                 }
 
-                return new Translated($result->locale, self::checked($pattern, $result->pattern));
+                self::check($text, $answer);
+
+                if ($accept !== null) {
+                    $accept($index, $answer);
+                }
+
+                $translated[$index] = $answer;
             } catch (Exception $exception) {
-                $failure = $exception;
+                $failures[$index] = $exception;
             }
+        }
+
+        return new TranslationResult($translated, $failures);
+    }
+
+    /**
+     * @param (Closure(int, Translated): void)|null $accept throws for a translation of the text at the index that does not fit
+     *
+     * @return TranslationResult every text of the request is in one of its lists, a failed one with the failure of the
+     *                           last provider
+     *
+     * @throws TranslationFailedException every provider failed the whole request of several texts: they are down or out
+     *                                    of their quota, and it is not the texts
+     * @throws UnexpectedTranslateDirectionException no provider translates in this direction
+     */
+    public function translate(TranslationRequest $request, Closure|null $accept = null): TranslationResult
+    {
+        $pending = $request->texts;
+        $translated = [];
+        $failures = [];
+        $attempted = $pending === [];
+        $answered = false;
+
+        foreach ($this->providers as $provider) {
+            if ($pending === []) {
+                break;
+            }
+
+            if (!$provider->canTranslate($request->toLocale, $request->fromLocale)) {
+                continue;
+            }
+
+            $attempted = true;
+
+            try {
+                $result = self::checked(
+                    $provider->translate(new TranslationRequest($pending, $request->toLocale, $request->fromLocale)),
+                    $pending,
+                    $request->fromLocale === null,
+                    $accept,
+                );
+                $answered = true;
+            } catch (Exception $exception) {
+                $result = new TranslationResult([], array_map(static fn (): Exception => $exception, $pending));
+            }
+
+            $translated += $result->translated;
+            $failures = $result->failures;
+            $pending = array_diff_key($pending, $result->translated);
         }
 
         if (!$attempted) {
             throw new UnexpectedTranslateDirectionException();
         }
 
-        throw self::failed($failure);
-    }
-
-    /**
-     * Translations of the pending texts by one provider; a failed text maps to its exception.
-     *
-     * @param array<int, list<string|Variable>> $pending
-     * @param (Closure(int, list<string|Variable>): void)|null $accept
-     *
-     * @return array<int, Exception|list<string|Variable>>
-     */
-    private function ask(TranslatorInterface $provider, array $pending, string $fromLocale, string $toLocale, string|null $context, Closure|null $accept): array
-    {
-        $result = [];
-        $checked = static function (int $index, array $translated) use ($pending, $accept): array {
-            $translated = self::checked($pending[$index], $translated);
-
-            if ($accept !== null) {
-                $accept($index, $translated);
-            }
-
-            return $translated;
-        };
-
-        if ($provider instanceof BatchTranslatorInterface && count($pending) > 1) {
-            try {
-                $translated = $provider->translateBatch(array_values($pending), $fromLocale, $toLocale, $context);
-            } catch (PartialBatchException $partial) {
-                // the texts it translated are kept; the others fail with its reason
-                $reason = $partial->getPrevious() instanceof Exception ? $partial->getPrevious() : $partial;
-
-                foreach (array_keys($pending) as $position => $index) {
-                    $result[$index] = isset($partial->translated[$position])
-                        ? self::attempt(static fn (): array => $checked($index, $partial->translated[$position]))
-                        : $reason;
-                }
-
-                return $result;
-            } catch (Exception $exception) {
-                return array_map(static fn (): Exception => $exception, $pending);
-            }
-
-            if (count($translated) !== count($pending)) {
-                $mismatch = new TranslationFailedException(
-                    'The provider returned ' . count($translated) . ' translations for ' . count($pending) . ' texts.',
-                );
-
-                return array_map(static fn (): Exception => $mismatch, $pending);
-            }
-
-            foreach (array_keys($pending) as $position => $index) {
-                $result[$index] = self::attempt(static fn (): array => $checked($index, $translated[$position] ?? []));
-            }
-
-            return $result;
+        if (!$answered && count($pending) > 1) {
+            throw TranslationFailedException::ofProviders($failures[array_key_first($pending)]);
         }
 
-        foreach ($pending as $index => $pattern) {
-            $result[$index] = self::attempt(static fn (): array => $checked(
-                $index,
-                $provider->translate($pattern, $fromLocale, $toLocale, $context),
-            ));
-        }
+        ksort($translated);
 
-        return $result;
+        return new TranslationResult($translated, $failures);
     }
 }

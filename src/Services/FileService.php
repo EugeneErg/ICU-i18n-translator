@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\GroupKey;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\ImportResult;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewGroup;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewPath;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\UnwrittenMessage;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
+use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
-use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
+use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatCannotMergeException;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
@@ -36,10 +40,12 @@ use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\TemplateMergingFormatterInterface;
 use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
+use EugeneErg\IcuI18nTranslator\Translation\MissingVariant;
+use EugeneErg\IcuI18nTranslator\Translation\StoredTranslations;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
-use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
+use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
 use EugeneErg\ICUMessageFormatParser\Assembler\TreeCasesAssembler;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
@@ -64,11 +70,12 @@ final readonly class FileService
      * @param FormatterInterface[] $formatters
      */
     public function __construct(
+        private FileTree $trees,
         private ReadPathRepositoryInterface $readPaths,
         private WritePathRepositoryInterface $writePaths,
         private ReadGroupRepositoryInterface $readGroups,
-        private WriteGroupRepositoryInterface $writeGroups,
         private ReadTranslateRepositoryInterface $readTranslates,
+        private WriteGroupRepositoryInterface $writeGroups,
         private TranslationMemory $memory,
         private IcuMessages $icu,
         private LocaleVariator $localeVariator,
@@ -87,11 +94,11 @@ final readonly class FileService
     }
 
     /**
-     * The context of the file narrowed by that of the message: "checkout / menu".
+     * The context of the file narrowed by the one given to the key and that of the message: "checkout / menu".
      */
-    private static function context(string|null $file, string|null $message): string|null
+    private static function context(string|null ...$parts): string|null
     {
-        $parts = array_filter([$file, $message], static fn (string|null $part): bool => $part !== null && $part !== '');
+        $parts = array_filter($parts, static fn (string|null $part): bool => $part !== null && $part !== '');
 
         return $parts === [] ? null : implode(' / ', $parts);
     }
@@ -110,23 +117,145 @@ final readonly class FileService
     }
 
     /**
+     * The language the file's messages were written in: that of its first message.
+     */
+    private static function sourceLocale(StoredNode $tree): string|null
+    {
+        return (self::messages($tree)[0] ?? null)?->locale;
+    }
+
+    /**
+     * @return list<Group>
+     */
+    private static function messages(StoredNode $tree): array
+    {
+        $groups = [];
+
+        foreach ($tree->messages() as $node) {
+            if ($node->group !== null) {
+                $groups[$node->group->id->value] = $node->group;
+            }
+        }
+
+        return array_values($groups);
+    }
+
+    /**
+     * What to store of the source language. A message without a group was skipped: what is stored under its key stays.
+     *
+     * @param array<array-key, Group> $groups by key
+     *
+     * @return list<FileNode>
+     */
+    private static function nodes(FilePathContainer $tree, string $prefix, StoredNode|null $stored, array $groups): array
+    {
+        $result = [];
+
+        foreach ($tree->children as $value => $child) {
+            $value = (string) $value;
+            $current = $stored->children[$value] ?? null;
+
+            if ($child instanceof FilePathContainer) {
+                $result[] = new FileNode($value, self::nodes($child, $prefix . $value . '.', $current, $groups));
+            } elseif (isset($groups[$prefix . $value])) {
+                $result[] = new FileNode($value, groupId: $groups[$prefix . $value]->id, note: $child->note);
+            } elseif ($current !== null) {
+                $result[] = FileNode::from($current);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * The translations with the messages stored under the same keys.
+     *
+     * @param array<array-key, array{node: StoredNode, message: Message}> $found
+     * @param array<string, string> $skipped
+     */
+    private static function pair(FilePathContainer $translations, StoredNode $stored, string $prefix, array &$found, array &$skipped): void
+    {
+        foreach ($translations->children as $value => $child) {
+            $key = $prefix . $value;
+            $node = $stored->children[$value] ?? null;
+
+            if ($child instanceof FilePathContainer) {
+                if ($node === null || $node->isMessage()) {
+                    $skipped[$key] = 'the file has no such object';
+                } else {
+                    self::pair($child, $node, $key . '.', $found, $skipped);
+                }
+            } elseif ($node === null || !$node->isMessage()) {
+                $skipped[$key] = 'the file has no such message';
+            } else {
+                $found[$key] = ['node' => $node, 'message' => $child];
+            }
+        }
+    }
+
+    private static function importText(StoredTranslations $stored, Group $group, string $slot, Types $types, string $locale, Types $variant, ImportMode $mode): void
+    {
+        $current = $stored->of($group, $locale)[$slot] ?? null;
+        $same = $current?->pattern === (string) $types;
+
+        if ($mode === ImportMode::Machine) {
+            // a person's translation stays
+            if ($current === null || ($current->machine && !$same)) {
+                $stored->writeMachine($group, $slot, $types, $locale, $variant);
+            }
+
+            return;
+        }
+
+        // read back, the same text keeps who made it; given by a person, it approves a machine's
+        if (!$same || ($mode === ImportMode::Manual && $current->machine)) {
+            $stored->write($group, $slot, $types, $locale, $variant);
+        }
+    }
+
+    /**
+     * Whether a provider made the message in $locale, or a form of it; null for the message itself.
+     */
+    private static function machine(Group $group, StoredTranslations $stored, string $locale): bool|null
+    {
+        if ($group->locale === $locale) {
+            return null;
+        }
+
+        foreach ($stored->of($group, $locale) as $text) {
+            if ($text->machine) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The stored file becomes equal to the source language of $content; the other languages
      * the file holds (an XLIFF target, a String Catalog) are imported as translations.
      *
+     * @param array<array-key, string> $contexts by key, see Contexts
+     *
      * @throws TranslatorExceptionInterface
      */
-    public function addFile(string $format, string $name, string $content, string $locale, string|null $context): ImportResult
+    public function addFile(string $format, string $name, string $content, string $locale, string|null $context, array $contexts): ImportResult
     {
         $formatter = $this->formatter($format);
         $markup = self::markup($formatter);
         $file = $formatter->parse($content, $locale);
         $sourceLocale = $this->locales->normalize($file->sourceLocale);
         $source = $file->source() ?? throw new SourceLanguageMissingException($file->sourceLocale);
-        $result = $this->saveBranch($source, $name, $sourceLocale, $context, null, '', $markup);
-        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+        $contexts = new Contexts($contexts);
+        $messages = [];
+        $skipped = [];
+        $this->readMessages($source, '', $context, $contexts, $markup, $messages, $skipped);
+        $groups = $this->groups($messages, $sourceLocale);
+        $tree = $this->trees->save($name, static fn (StoredNode $stored): array => self::nodes($source, '', $stored, $groups));
+        $result = new ImportResult(array_map('strval', array_keys($messages)), $skipped, $contexts->unused());
 
-        foreach ($file->translations() as $target => $tree) {
-            $result = $result->merge($this->importBranch($tree, $root->id, '', $this->locales->normalize($target), $markup));
+        foreach ($file->translations() as $target => $translations) {
+            $result = $result->merge($this->import($tree, $translations, $this->locales->normalize($target), $markup, ImportMode::Manual));
         }
 
         return $result;
@@ -145,14 +274,14 @@ final readonly class FileService
     {
         $formatter = $this->formatter($format);
         $file = $formatter->parse($content, $locale);
-        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+        $tree = $this->trees->file($name);
         $result = new ImportResult();
 
-        foreach (count($file->trees) > 1 ? $file->translations() : $file->trees as $target => $tree) {
+        foreach (count($file->trees) > 1 ? $file->translations() : $file->trees as $target => $translations) {
             $target = $this->locales->normalize($target);
 
             if ($only === [] || in_array($target, $only, true)) {
-                $result = $result->merge($this->importBranch($tree, $root->id, '', $target, self::markup($formatter), $mode));
+                $result = $result->merge($this->import($tree, $translations, $target, self::markup($formatter), $mode));
             }
         }
 
@@ -234,30 +363,26 @@ final readonly class FileService
     }
 
     /**
-     * @return Path[]
+     * @return list<Path>
      */
     public function getFileBranch(PathId $parentId): array
     {
-        return $this->readPaths->listByParentId($parentId);
+        return $this->readPaths->listByParentIds([$parentId]);
     }
 
     public function createEmptyFile(string $fileName): PathId
     {
-        return $this->writePaths->create($fileName)->id;
+        return $this->writePaths->createMany([new NewPath($fileName)])[0]->id;
     }
 
     public function addFilePath(PathId $parentId, string $value): PathId
     {
-        return $this->writePaths->create($value, $parentId)->id;
+        return $this->writePaths->createMany([new NewPath($value, $parentId)])[0]->id;
     }
 
     public function deleteFileBranch(PathId $pathId): void
     {
-        $path = $this->readPaths->findById($pathId);
-
-        if ($path !== null) {
-            $this->deletePath($path);
-        }
+        $this->trees->delete($pathId);
     }
 
     /**
@@ -276,8 +401,7 @@ final readonly class FileService
             return $locales;
         }
 
-        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
-        $current = $formatter->parse($base, $this->sourceLocale($root->id) ?? '');
+        $current = $formatter->parse($base, self::sourceLocale($this->trees->file($name)) ?? '');
 
         return array_map($this->locales->normalize(...), $current->targetLocales());
     }
@@ -294,7 +418,7 @@ final readonly class FileService
      */
     private function translationFile(FormatterInterface $formatter, string $name, array $locales): array
     {
-        $root = $this->readPaths->findRoot($name) ?? throw new FileNotFoundException();
+        $tree = $this->trees->file($name);
         $locales = array_values(array_unique($locales));
         $languages = $formatter->languages();
 
@@ -302,45 +426,27 @@ final readonly class FileService
             throw new UnsupportedLanguagesException($languages, $locales);
         }
 
-        $sourceLocale = $this->sourceLocale($root->id) ?? $locales[0] ?? throw new UnsupportedLanguagesException($languages, $locales);
+        $sourceLocale = self::sourceLocale($tree) ?? $locales[0] ?? throw new UnsupportedLanguagesException($languages, $locales);
         $wanted = $languages === FileLanguages::One ? $locales : array_values(array_unique([$sourceLocale, ...$locales]));
         $markup = self::markup($formatter);
+        $stored = $this->memory->open(self::messages($tree), $wanted);
         $trees = [];
         $untranslated = [];
 
         foreach ($wanted as $locale) {
+            $failures = [];
+
             if ($locale !== $sourceLocale) {
-                $items = [];
-                $notes = [];
-                $keys = [];
-                $this->collectVariants($root->id, $locale, $items, $notes, $keys);
+                $items = $this->variants($tree, $locale);
                 // whole messages first; the variants no provider of them translated go one by one
-                $this->messageChain->translate(array_column($items, 'group'), $locale, $notes, $keys, $markup);
-                $this->memory->translateMissing($items, $locale, $markup);
+                $this->messageChain->translate($stored, $items, $locale, $markup);
+                $failures = $this->memory->translateMissing($stored, $items, $locale, $markup);
             }
 
-            $trees[$locale] = $this->loadBranch($root->id, $locale, $markup, $untranslated);
+            $trees[$locale] = $this->translated($tree, $stored, $locale, $markup, $failures, $untranslated);
         }
 
         return [new TranslationFile($sourceLocale, $trees), $untranslated];
-    }
-
-    /**
-     * The language the file's messages were written in: that of its first message.
-     */
-    private function sourceLocale(PathId $pathId): string|null
-    {
-        foreach ($this->readPaths->listByParentId($pathId) as $path) {
-            $locale = $path->groupId === null
-                ? $this->sourceLocale($path->id)
-                : $this->readGroups->find($path->groupId)?->locale;
-
-            if ($locale !== null) {
-                return $locale;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -352,34 +458,27 @@ final readonly class FileService
     }
 
     /**
+     * The messages of the source language by key; a key with a text that is not well formed goes to $skipped.
+     *
+     * @param array<array-key, array{types: Types, context: string|null}> $messages
+     * @param array<string, string> $skipped
+     *
      * @throws TranslatorExceptionInterface
      */
-    private function saveBranch(
-        FilePathContainer $file,
-        string $name,
-        string $locale,
-        string|null $context,
-        PathId|null $parentId,
+    private function readMessages(
+        FilePathContainer $tree,
         string $prefix,
+        string|null $context,
+        Contexts $contexts,
         Markup|null $markup,
-    ): ImportResult {
-        $result = new ImportResult();
-        $path = $this->find($name, $parentId);
-
-        if ($path !== null && $path->groupId !== null) {
-            $this->deletePath($path); // a message became a branch
-            $path = null;
-        }
-
-        $path ??= $this->writePaths->create(value: $name, parentId: $parentId);
-        $present = [];
-
-        foreach ($file->children as $value => $child) {
-            $value = (string) $value;
-            $present[$value] = true;
+        array &$messages,
+        array &$skipped,
+    ): void {
+        foreach ($tree->children as $value => $child) {
+            $key = $prefix . $value;
 
             if ($child instanceof FilePathContainer) {
-                $result = $result->merge($this->saveBranch($child, $value, $locale, $context, $path->id, $prefix . $value . '.', $markup));
+                $this->readMessages($child, $key . '.', $context, $contexts, $markup, $messages, $skipped);
 
                 continue;
             }
@@ -387,75 +486,116 @@ final readonly class FileService
             $reason = $markup === null ? null : $this->malformed($child->types, $markup);
 
             if ($reason === null) {
-                $this->saveMessage($child, $value, $locale, $context, $path->id);
-                $result = $result->merge(new ImportResult([$prefix . $value]));
+                $messages[$key] = ['types' => $child->types, 'context' => self::context($context, $contexts->of($key), $child->context)];
             } else {
-                $result = $result->merge(new ImportResult(skipped: [$prefix . $value => $reason])); // the stored message stays
+                $skipped[$key] = $reason;
             }
         }
+    }
 
-        foreach ($this->readPaths->listByParentId($path->id) as $child) {
-            if (!isset($present[$child->value])) {
-                $this->deletePath($child); // the key was removed from the file
-            }
+    /**
+     * The stored messages by key of the file, the new ones created.
+     *
+     * @param array<array-key, array{types: Types, context: string|null}> $messages
+     *
+     * @return array<array-key, Group>
+     */
+    private function groups(array $messages, string $locale): array
+    {
+        if ($messages === []) {
+            return [];
         }
 
-        return $result;
+        $id = static fn (Group|GroupKey $key): string => $key->originalPattern . "\0" . ($key->context === null ? '' : "\1" . $key->context);
+        $keys = array_map(static fn (array $message): GroupKey => new GroupKey((string) $message['types'], $message['context']), $messages);
+        $wanted = [];
+
+        foreach ($keys as $key) {
+            $wanted[$id($key)] = $key;
+        }
+
+        $found = [];
+
+        foreach ($this->readGroups->findByKeys(array_values($wanted), $locale) as $group) {
+            $found[$id($group)] = $group;
+        }
+
+        $new = array_map(
+            fn (GroupKey $key): NewGroup => new NewGroup(
+                $key->originalPattern,
+                (string) $this->icu->cases($this->icu->parse($key->originalPattern))->variator,
+                $locale,
+                $key->context,
+            ),
+            array_values(array_diff_key($wanted, $found)),
+        );
+
+        foreach ($new === [] ? [] : $this->writeGroups->createMany($new) as $group) {
+            $found[$id($group)] = $group;
+        }
+
+        return array_map(static fn (GroupKey $key): Group => $found[$id($key)], $keys);
     }
 
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function importBranch(
-        FilePathContainer $file,
-        PathId $parentId,
-        string $prefix,
-        string $locale,
-        Markup|null $markup,
-        ImportMode $mode = ImportMode::Manual,
-    ): ImportResult {
-        $result = new ImportResult();
+    private function import(StoredNode $tree, FilePathContainer $translations, string $locale, Markup|null $markup, ImportMode $mode): ImportResult
+    {
+        $skipped = [];
+        $found = [];
+        self::pair($translations, $tree, '', $found, $skipped);
+        $stored = $this->memory->open(self::messages($tree), [$locale]);
+        $slots = [];
 
-        foreach ($file->children as $value => $child) {
-            $value = (string) $value;
-            $key = $prefix . $value;
-            $path = $this->readPaths->findChild($value, $parentId);
+        foreach ($found as $key => ['node' => $node, 'message' => $message]) {
+            $result = $this->slots($node->group ?? throw new GroupNotFoundException(), $message->types, $locale, $markup);
 
-            if ($child instanceof FilePathContainer) {
-                $result = $path === null || $path->groupId !== null
-                    ? $result->merge(new ImportResult(skipped: [$key => 'the file has no such object']))
-                    : $result->merge($this->importBranch($child, $path->id, $key . '.', $locale, $markup, $mode));
-
-                continue;
+            if (is_string($result)) {
+                $skipped[(string) $key] = $result;
+            } else {
+                $slots[$key] = $result;
             }
+        }
 
-            $reason = $path?->groupId === null ? 'the file has no such message' : $this->importMessage(
-                $path->groupId,
-                $child->types,
-                $locale,
+        $elsewhere = $mode === ImportMode::Changes ? $this->elsewhere($found, $slots, $stored, $locale) : [];
+
+        foreach ($slots as $key => $texts) {
+            ['node' => $node, 'message' => $message] = $found[$key];
+            $group = $node->group ?? throw new GroupNotFoundException();
+
+            foreach ($texts as $slot => ['types' => $types, 'variant' => $variant]) {
+                $slot = (string) $slot; // numeric slot keys come back as int array keys
+
+                if ($message->machine === null && isset($elsewhere[$group->originalPattern . "\0" . $slot . "\0" . $types]) && !isset($stored->of($group, $locale)[$slot])) {
+                    $skipped[(string) $key] = 'a machine made it for another context, it will be translated for this one';
+
+                    continue;
+                }
+
                 // what the file says of the message decides over the mode: a cleared mark approves
-                match ($child->machine) {
+                self::importText($stored, $group, $slot, $types, $locale, $variant, match ($message->machine) {
                     true => ImportMode::Machine,
                     false => ImportMode::Manual,
                     null => $mode,
-                },
-                $markup,
-            );
-            $result = $result->merge($reason === null ? new ImportResult([$key]) : new ImportResult(skipped: [$key => $reason]));
+                });
+            }
         }
 
-        return $result;
+        $stored->flush();
+
+        return new ImportResult(array_map('strval', array_keys(array_diff_key($found, $skipped))), $skipped);
     }
 
     /**
-     * @return string|null why the translation was not stored
+     * The texts of an imported translation by slot, with the variant of the message each stands for.
+     *
+     * @return array<array-key, array{types: Types, variant: Types}>|string or why the translation does not fit the message
      *
      * @throws TranslatorExceptionInterface
      */
-    private function importMessage(GroupId $groupId, Types $translation, string $locale, ImportMode $mode, Markup|null $markup): string|null
+    private function slots(Group $group, Types $translation, string $locale, Markup|null $markup): array|string
     {
-        $group = $this->readGroups->find($groupId) ?? throw new GroupNotFoundException();
-
         if ($group->locale === $locale) {
             return 'the message itself is in this language';
         }
@@ -468,23 +608,74 @@ final readonly class FileService
         }
 
         $variants = $this->icu->cases($original)->types;
+        $result = [];
 
-        if ($markup !== null) {
-            foreach ($slots as $slot => $types) {
-                $reason = $this->marked->difference($variants[SlotKey::base((string) $slot)], $types, $markup);
+        foreach ($slots as $slot => $types) {
+            $variant = $variants[SlotKey::base((string) $slot)];
+            $reason = $markup === null ? null : $this->marked->difference($variant, $types, $markup);
 
-                if ($reason !== null) {
-                    return $reason; // nothing of the message is stored
-                }
+            if ($reason !== null) {
+                return $reason; // nothing of the message is stored
+            }
+
+            $result[$slot] = ['types' => $types, 'variant' => $variant];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Texts that providers made for the same messages in other contexts.
+     *
+     * A file of PHP or JSON cannot say who made a text. One read back after its message got a context of its own is
+     * not stored under it yet, and would pass for a person's and stay for good, though it is the translation the
+     * context was given to correct.
+     *
+     * @param array<array-key, array{node: StoredNode, message: Message}> $found
+     * @param array<array-key, array<array-key, array{types: Types, variant: Types}>> $slots
+     *
+     * @return array<string, true> by message, slot and text
+     */
+    private function elsewhere(array $found, array $slots, StoredTranslations $stored, string $locale): array
+    {
+        $new = [];
+
+        foreach ($slots as $key => $texts) {
+            $group = $found[$key]['node']->group;
+
+            foreach ($group === null ? [] : array_diff_key($texts, $stored->of($group, $locale)) as ['types' => $types]) {
+                $new[] = (string) $types;
             }
         }
 
-        foreach ($slots as $slot => $types) {
-            $slot = (string) $slot; // numeric slot keys come back as int array keys
-            $this->memory->import($group, $slot, $types, $locale, $variants[SlotKey::base($slot)], $mode);
+        $translates = $new === [] ? [] : $this->readTranslates->findMany(array_values(array_unique($new)), $locale);
+        $links = array_values(array_filter(
+            $translates === [] ? [] : $this->readTranslates->linksTo(array_map(static fn (Translate $translate): TranslateId => $translate->id, $translates)),
+            static fn (GroupTranslate $link): bool => $link->sourceId !== null,
+        ));
+        $groups = [];
+
+        foreach ($links as $link) {
+            $groups[$link->groupId->value] = $link->groupId;
         }
 
-        return null;
+        $patterns = [];
+
+        foreach ($groups === [] ? [] : $this->readGroups->findMany(array_values($groups)) as $group) {
+            $patterns[$group->id->value] = $group->originalPattern;
+        }
+
+        $result = [];
+
+        foreach ($links as $link) {
+            $pattern = $patterns[$link->groupId->value] ?? null;
+
+            if ($pattern !== null) {
+                $result[$pattern . "\0" . $link->key . "\0" . $link->translate->pattern] = true;
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -509,120 +700,96 @@ final readonly class FileService
         return null;
     }
 
-    private function saveMessage(Message $message, string $name, string $locale, string|null $context, PathId $parentId): void
-    {
-        $original = (string) $message->types;
-        $context = self::context($context, $message->context);
-        $group = $this->readGroups->findByPattern(originalPattern: $original, context: $context, locale: $locale)
-            ?? $this->writeGroups->create(
-                originalPattern: $original,
-                pattern: (string) $this->icu->cases($message->types)->variator,
-                context: $context,
-                locale: $locale,
-            );
-        $path = $this->find($name, $parentId);
-
-        if ($path !== null && $path->groupId?->value === $group->id->value && $path->note === $message->note) {
-            return;
-        }
-
-        if ($path !== null) {
-            $this->deletePath($path); // the message or its note changed, or a branch became a message
-        }
-
-        $this->writePaths->create(value: $name, parentId: $parentId, groupId: $group->id, note: $message->note);
-    }
-
-    private function find(string $name, PathId|null $parentId): Path|null
-    {
-        return $parentId === null ? $this->readPaths->findRoot($name) : $this->readPaths->findChild($name, $parentId);
-    }
-
-    private function deletePath(Path $path): void
-    {
-        foreach ($this->readPaths->listByParentId($path->id) as $child) {
-            $this->deletePath($child);
-        }
-
-        $this->writePaths->delete($path->id);
-    }
-
     /**
-     * Variants of every message of the branch that are not in $locale yet, and the notes
-     * and names of the messages by group: one message may stand under several keys.
+     * Every variant of the messages of the file and every plural form of $locale that they have not, with the notes
+     * and names of the messages: one message may stand under several keys.
      *
-     * @param list<array{group: Group, key: string, variant: Types}> $items
-     * @param array<string, list<string>> $notes
-     * @param array<string, list<string>> $keys
-     * @param list<string> $branch the keys from the root of the file to $pathId
+     * @return list<MissingVariant>
      *
      * @throws TranslatorExceptionInterface
      */
-    private function collectVariants(PathId $pathId, string $locale, array &$items, array &$notes, array &$keys, array $branch = []): void
+    private function variants(StoredNode $tree, string $locale): array
     {
-        foreach ($this->readPaths->listByParentId($pathId) as $path) {
-            if ($path->groupId === null) {
-                $this->collectVariants($path->id, $locale, $items, $notes, $keys, [...$branch, $path->value]);
+        $messages = [];
 
-                continue;
+        foreach ($tree->messages() as $path => $node) {
+            $group = $node->group ?? throw new GroupNotFoundException();
+
+            $messages[$group->id->value] ??= ['group' => $group, 'notes' => [], 'keys' => []];
+            $name = self::name($path, $group->originalPattern);
+
+            if ($node->path->note !== null && !in_array($node->path->note, $messages[$group->id->value]['notes'], true)) {
+                $messages[$group->id->value]['notes'][] = $node->path->note;
             }
-
-            $group = $this->readGroups->find($path->groupId);
-
-            if ($group === null || $group->locale === $locale) {
-                continue; // reported by loadMessage(), or nothing to translate
-            }
-
-            if ($path->note !== null && !in_array($path->note, $notes[$group->id->value] ?? [], true)) {
-                $notes[$group->id->value][] = $path->note;
-            }
-
-            $name = self::name([...$branch, $path->value], $group->originalPattern);
 
             if ($name !== null) {
-                $keys[$group->id->value][] = $name;
+                $messages[$group->id->value]['keys'][] = $name;
             }
+        }
 
+        $result = [];
+
+        foreach ($messages as ['group' => $group, 'notes' => $notes, 'keys' => $keys]) {
             $cases = $this->icu->cases($this->icu->parse($group->originalPattern));
 
             foreach ($cases->types as $key => $variant) {
-                $items[] = ['group' => $group, 'key' => (string) $key, 'variant' => $variant];
+                $result[] = new MissingVariant($group, (string) $key, $variant, $notes, $keys);
             }
 
             // the plural forms of the language that the message has not, from the variants they come from
             foreach ($this->localeVariator->keys($this->localeVariator->forLocale($cases->variator, $locale)) as $slot) {
                 if (SlotKey::isDerived($slot) && isset($cases->types[(int) SlotKey::base($slot)])) {
-                    $items[] = ['group' => $group, 'key' => $slot, 'variant' => $cases->types[(int) SlotKey::base($slot)]];
+                    $result[] = new MissingVariant($group, $slot, $cases->types[(int) SlotKey::base($slot)], $notes, $keys);
                 }
             }
         }
+
+        return $result;
     }
 
     /**
-     * The messages under $pathId in $locale. A message no provider translates is left out, as if not translated
-     * yet, and put into $untranslated: one text must not cost the file. (The source is never translated.).
+     * The messages under $node in $locale. A message no provider translated is left out, as if not translated yet,
+     * and put into $untranslated: one text must not cost the file.
      *
+     * @param array<array-key, TranslationFailedException> $failures by group id
      * @param list<UnwrittenMessage> $untranslated
-     * @param list<string> $keys the path to $pathId
+     * @param list<string> $keys the path to $node
      *
      * @throws TranslatorExceptionInterface
      */
-    private function loadBranch(PathId $pathId, string $locale, Markup|null $markup, array &$untranslated, array $keys = []): FilePathContainer
-    {
+    private function translated(
+        StoredNode $node,
+        StoredTranslations $stored,
+        string $locale,
+        Markup|null $markup,
+        array $failures,
+        array &$untranslated,
+        array $keys = [],
+    ): FilePathContainer {
         $children = [];
 
-        foreach ($this->readPaths->listByParentId($pathId) as $path) {
-            if ($path->groupId === null) {
-                $children[$path->value] = $this->loadBranch($path->id, $locale, $markup, $untranslated, [...$keys, $path->value]);
+        foreach ($node->children as $value => $child) {
+            $path = [...$keys, (string) $value];
+
+            if (!$child->isMessage()) {
+                $children[$value] = $this->translated($child, $stored, $locale, $markup, $failures, $untranslated, $path);
 
                 continue;
             }
 
-            try {
-                $children[$path->value] = $this->loadMessage($path, $locale, $markup);
-            } catch (TranslationFailedException $exception) {
-                $untranslated[] = new UnwrittenMessage([...$keys, $path->value], $locale, $exception);
+            $group = $child->group ?? throw new GroupNotFoundException();
+
+            if (isset($failures[$group->id->value])) {
+                $untranslated[] = new UnwrittenMessage($path, $locale, $failures[$group->id->value]);
+
+                continue;
             }
+
+            $children[$value] = new Message(
+                $this->types($group, $stored, $locale, $markup),
+                note: $child->path->note,
+                machine: self::machine($group, $stored, $locale),
+            );
         }
 
         return new FilePathContainer(children: $children);
@@ -631,39 +798,7 @@ final readonly class FileService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function loadMessage(Path $path, string $locale, Markup|null $markup): Message
-    {
-        $group = $path->groupId === null ? null : $this->readGroups->find($path->groupId);
-
-        if ($group === null) {
-            throw new GroupNotFoundException();
-        }
-
-        return new Message($this->loadTypes($group, $locale, $markup), note: $path->note, machine: $this->machine($group, $locale));
-    }
-
-    /**
-     * Whether a provider made the message in $locale, or a form of it; null for the message itself.
-     */
-    private function machine(Group $group, string $locale): bool|null
-    {
-        if ($group->locale === $locale) {
-            return null;
-        }
-
-        foreach ($this->readTranslates->groupLinksByKey($group->id, $locale) as $link) {
-            if ($link->sourceId !== null) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @throws TranslatorExceptionInterface
-     */
-    private function loadTypes(Group $group, string $locale, Markup|null $markup): Types
+    private function types(Group $group, StoredTranslations $stored, string $locale, Markup|null $markup): Types
     {
         $types = $this->icu->parse($group->originalPattern);
 
@@ -671,24 +806,14 @@ final readonly class FileService
             return $types;
         }
 
-        $cases = $this->icu->cases($types);
-        $stored = $this->readTranslates->groupListByKey($group->id, $locale);
-
-        foreach ($cases->types as $key => $variant) {
-            $key = (string) $key; // variant keys are numeric, repositories take strings
-            $stored[$key] ??= $this->memory->variant($group, $key, $variant, $locale, $markup);
-        }
-
-        $variator = $this->localeVariator->forLocale($cases->variator, $locale);
+        $variator = $this->localeVariator->forLocale($this->icu->cases($types)->variator, $locale);
         $variants = [];
 
         foreach ($this->localeVariator->keys($variator) as $slot) {
-            foreach (SlotKey::fallbacks($slot) as $fallback) {
-                if (isset($stored[$fallback])) {
-                    $variants[$slot] = $this->icu->parse($stored[$fallback]->pattern);
+            $text = $stored->find($group, $slot, $locale);
 
-                    break;
-                }
+            if ($text !== null) {
+                $variants[$slot] = $this->icu->parse($text->pattern);
             }
         }
 

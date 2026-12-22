@@ -9,7 +9,12 @@ use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
 
 interface WriteTranslateRepositoryInterface
 {
-    public function create(string $pattern, string $locale): Translate;
+    /**
+     * @param list<string> $patterns each once
+     *
+     * @return list<Translate> in the same order
+     */
+    public function createMany(array $patterns, string $locale): array;
 
     /**
      * Deletes the translate together with its links: group links that point to it are

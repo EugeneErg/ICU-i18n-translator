@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Testing;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\GroupKey;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewGroup;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewPath;
 use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupRepository;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupTranslateRepository;
@@ -24,41 +27,59 @@ final class InMemoryRepositoriesTest extends TestCase
     public function groupsAreFoundAndDeleted(): void
     {
         $groups = new InMemoryGroupRepository(new InMemoryStore());
-        $group = $groups->create('Hello', 'Hello', null, 'en');
+        [$first, $menu, $german] = $groups->createMany([
+            new NewGroup('Hello', 'Hello', 'en'),
+            new NewGroup('Hello', 'Hello', 'en', 'menu'),
+            new NewGroup('Hello', 'Hello', 'de'),
+        ]);
 
-        $this->assertSame($group, $groups->find($group->id));
-        $groups->delete($group->id);
-        $this->assertNull($groups->find($group->id));
+        $this->assertSame([$first, $menu], $groups->findByKeys([new GroupKey('Hello'), new GroupKey('Hello', 'menu'), new GroupKey('Bye')], 'en'));
+        $this->assertSame([$first, $german], $groups->findByKeys([new GroupKey('Hello')]));
+        $this->assertSame([$menu], $groups->list(1, 1));
+
+        $groups->delete($first->id);
+        $this->assertSame([$german], $groups->findMany([$first->id, $german->id]));
     }
 
     #[Test]
-    public function pathsAreListedByRootAndFoundById(): void
+    public function pathsAreListedByParentsAndDeleted(): void
     {
         $paths = new InMemoryPathRepository(new InMemoryStore());
-        $first = $paths->create('a');
-        $second = $paths->create('b');
-        $paths->create('c', $first->id);
+        [$first, $second] = $paths->createMany([new NewPath('a'), new NewPath('b')]);
+        [$child, $other] = $paths->createMany([new NewPath('c', $first->id), new NewPath('d', $second->id, note: 'why')]);
 
         $this->assertSame([$second], $paths->listRoot(1, 10));
-        $this->assertSame($first, $paths->findById($first->id));
+        $this->assertSame($second, $paths->findRoot('b'));
+        $this->assertSame([$child, $other], $paths->listByParentIds([$first->id, $second->id]));
+        $this->assertSame($other, $paths->find($other->id));
+
+        $paths->deleteMany([$other->id, $second->id]);
+        $this->assertNull($paths->find($other->id));
+        $this->assertNull($paths->findRoot('b'));
     }
 
     #[Test]
-    public function translationsAreListedByKeysAndUnlinkedOnDelete(): void
+    public function translationsAreLinkedAndUnlinkedOnDelete(): void
     {
         $store = new InMemoryStore();
-        $group = (new InMemoryGroupRepository($store))->create('Hello', 'Hello', null, 'en');
+        [$group] = (new InMemoryGroupRepository($store))->createMany([new NewGroup('Hello', 'Hello', 'en')]);
         $translates = new InMemoryTranslateRepository($store);
         $links = new InMemoryGroupTranslateRepository($store);
-        $manual = $translates->create('Привет', 'ru');
-        $machine = $translates->create('Здравствуй', 'ru');
-        $links->create($group->id, $manual->id, '0', null);
-        $links->create($group->id, $machine->id, '1', $manual->id);
+        [$manual, $machine] = $translates->createMany(['Привет', 'Здравствуй'], 'ru');
+        $first = new GroupTranslate($group->id, '0', $manual);
+        $second = new GroupTranslate($group->id, '1', $machine, $manual->id);
+        $links->createMany([$first, $second]);
 
-        $this->assertSame([$manual], array_values($translates->keysListByKey($group->id, 'ru', ['0'])));
+        $this->assertSame([$first, $second], $translates->links([$group->id], ['ru', 'de']));
+        $this->assertSame([], $translates->links([$group->id], ['de']));
+        $this->assertSame([$second], $translates->linksTo([$machine->id]));
+        $this->assertSame([$manual], $translates->findMany(['Привет', 'Пока'], 'ru'));
+        $this->assertSame($machine, $translates->findByPattern('Здравствуй'));
 
         $translates->delete($manual->id);
+        $this->assertEquals([new GroupTranslate($group->id, '1', $machine)], $store->groupTranslates);
 
-        $this->assertEquals([new GroupTranslate($group->id, $machine->id, '1', null)], $store->groupTranslates);
+        $links->deleteMany($store->groupTranslates);
+        $this->assertSame([], $store->groupTranslates);
     }
 }

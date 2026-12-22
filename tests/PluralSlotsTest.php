@@ -296,7 +296,12 @@ final class PluralSlotsTest extends TestCase
         $parser = new Parser();
         $group = $this->group($store);
         $cases = $parser->typesToCases($parser->parse($group->originalPattern));
-        $translates = (new InMemoryTranslateRepository($store))->groupListByKey($group->id, $locale);
+        $translates = [];
+
+        foreach ((new InMemoryTranslateRepository($store))->links([$group->id], [$locale]) as $link) {
+            $translates[$link->key] = $link->translate;
+        }
+
         $variants = [];
 
         foreach (array_keys($cases->types) as $key) {

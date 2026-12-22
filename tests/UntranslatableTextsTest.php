@@ -86,8 +86,7 @@ final class UntranslatableTextsTest extends TestCase
             );
         }
 
-        $this->assertSame([['Hello', 'Bye', 'Thanks']], $provider->batches, 'one batch: what it translated is kept');
-        $this->assertSame(['Bye'], $provider->singles, 'asked again on its own when its message is read');
+        $this->assertSame([['Hello', 'Bye', 'Thanks']], $provider->requests, 'what it translated is kept, what it could not is not asked twice');
 
         // the next call asks for it again, and for nothing else
         $this->expectException(UnwritableMessagesException::class);
@@ -95,7 +94,7 @@ final class UntranslatableTextsTest extends TestCase
         try {
             $translator->getFile('json', 'm', 'ru');
         } finally {
-            $this->assertSame(['Bye', 'Bye', 'Bye'], $provider->singles, 'no batch: only that text is missing');
+            $this->assertSame([['Hello', 'Bye', 'Thanks'], ['Bye']], $provider->requests);
         }
     }
 
@@ -108,15 +107,13 @@ final class UntranslatableTextsTest extends TestCase
         $translator->addFile('json', 'm', self::FILE, 'en');
 
         $this->assertSame('{"greetings":{"hello":"Привет","bye":"До свидания"},"thanks":"Спасибо"}', $translator->getFile('json', 'm', 'ru'));
-        $this->assertSame([], $second->batches);
-        $this->assertSame(['Bye'], $second->singles);
+        $this->assertSame([['Bye']], $second->requests);
     }
 
     #[Test]
-    public function aBatchNothingOfWhichIsTranslatedFailsTheFile(): void
+    public function aRequestEveryProviderFailsFailsTheFile(): void
     {
-        // nothing of a batch: the providers fail (down, out of their quota), not a text; asking for every text
-        // again would only wait for them
+        // the providers are down or out of their quota: it is not the texts
         $provider = new RefusingTranslator(self::DICTIONARY, ['Bye'], partial: false);
         $translator = self::translator([$provider]);
         $translator->addFile('json', 'm', self::FILE, 'en');
@@ -126,8 +123,28 @@ final class UntranslatableTextsTest extends TestCase
         try {
             $translator->getFile('json', 'm', 'ru');
         } finally {
-            $this->assertSame([], $provider->singles);
+            $this->assertCount(1, $provider->requests);
         }
+    }
+
+    #[Test]
+    public function severalTextsNoProviderTranslatesAreLeftOutToo(): void
+    {
+        $provider = new RefusingTranslator(self::DICTIONARY, ['Bye', 'Thanks']);
+        $translator = self::translator([$provider]);
+        $translator->addFile('json', 'm', self::FILE, 'en');
+
+        // the second time nothing of the request is translated, but the provider answers: it is not down
+        for ($call = 0; $call < 2; ++$call) {
+            try {
+                $translator->getFile('json', 'm', 'ru');
+                self::fail('the file is not whole');
+            } catch (UnwritableMessagesException $exception) {
+                $this->assertSame('{"greetings":{"hello":"Привет"}}', $exception->content);
+            }
+        }
+
+        $this->assertSame([['Hello', 'Bye', 'Thanks'], ['Bye', 'Thanks']], $provider->requests);
     }
 
     #[Test]

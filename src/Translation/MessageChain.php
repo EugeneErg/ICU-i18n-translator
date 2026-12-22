@@ -10,7 +10,6 @@ use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
-use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use Exception;
@@ -33,8 +32,6 @@ final readonly class MessageChain
      */
     public function __construct(
         private array $providers,
-        private ReadTranslateRepositoryInterface $readTranslates,
-        private TranslationMemory $memory,
         private TranslatedMessageMapper $mapper,
         private IcuMessages $icu,
         private MarkedText $marked = new MarkedText(),
@@ -42,62 +39,48 @@ final readonly class MessageChain
     }
 
     /**
-     * @param iterable<Group> $groups
-     * @param array<string, list<string>> $notes what the files explain about the messages, by group id
-     * @param array<string, list<string>> $keys the names of the messages in the file, by group id
+     * @param list<MissingVariant> $items
      * @param Markup|null $markup the markup of the texts, when they are XML
      */
-    public function translate(iterable $groups, string $locale, array $notes = [], array $keys = [], Markup|null $markup = null): void
+    public function translate(StoredTranslations $stored, array $items, string $locale, Markup|null $markup = null): void
     {
         if ($this->providers === []) {
             return;
         }
 
         $pending = [];
-        $seen = [];
 
-        foreach ($groups as $group) {
-            if ($group->locale === $locale || isset($seen[$group->id->value])) {
-                continue;
-            }
+        foreach ($items as $item) {
+            $group = $item->group;
 
-            $seen[$group->id->value] = true;
-            $missing = $this->missing($group, $locale);
+            if ($group->locale !== $locale && !isset($pending[$group->locale][$group->id->value])) {
+                $missing = $this->missing($stored, $group, $locale);
 
-            if ($missing !== []) {
-                $note = $notes[$group->id->value] ?? [];
-                $pending[$group->locale][] = ['group' => $group, 'missing' => $missing, 'note' => $note === [] ? null : implode("\n", $note), 'keys' => $keys[$group->id->value] ?? []];
+                if ($missing !== []) {
+                    $pending[$group->locale][$group->id->value] = ['item' => $item, 'missing' => $missing];
+                }
             }
         }
 
-        foreach ($pending as $fromLocale => $items) {
-            $this->ask($fromLocale, $locale, $items, $markup);
+        foreach ($pending as $fromLocale => $messages) {
+            $this->ask($stored, $fromLocale, $locale, array_values($messages), $markup);
         }
     }
 
     /**
      * Variants of the message not stored in $locale, by key.
      *
-     * @return array<string, Types>
+     * @return array<array-key, Types>
      */
-    private function missing(Group $group, string $locale): array
+    private function missing(StoredTranslations $stored, Group $group, string $locale): array
     {
-        $stored = $this->readTranslates->groupListByKey($group->id, $locale);
-        $missing = [];
-
-        foreach ($this->icu->cases($this->icu->parse($group->originalPattern))->types as $key => $variant) {
-            if (!isset($stored[(string) $key])) {
-                $missing[(string) $key] = $variant;
-            }
-        }
-
-        return $missing;
+        return array_diff_key($this->icu->cases($this->icu->parse($group->originalPattern))->types, $stored->of($group, $locale));
     }
 
     /**
-     * @param list<array{group: Group, missing: array<string, Types>, note: string|null, keys: list<string>}> $items
+     * @param list<array{item: MissingVariant, missing: array<array-key, Types>}> $items
      */
-    private function ask(string $fromLocale, string $toLocale, array $items, Markup|null $markup): void
+    private function ask(StoredTranslations $stored, string $fromLocale, string $toLocale, array $items, Markup|null $markup): void
     {
         // ids of the request, not of the storage: they mean nothing outside it and never turn into numbers
         $items = array_combine(array_map(static fn (int $index): string => 'm' . ($index + 1), array_keys($items)), $items);
@@ -113,8 +96,13 @@ final readonly class MessageChain
 
             $messages = [];
 
-            foreach ($items as $id => $item) {
-                $messages[$id] = new SourceMessage($item['group']->originalPattern, $item['group']->context, $item['note'], $item['keys']);
+            foreach ($items as $id => ['item' => $item]) {
+                $messages[$id] = new SourceMessage(
+                    $item->group->originalPattern,
+                    $item->group->context,
+                    $item->notes === [] ? null : implode("\n", $item->notes),
+                    $item->keys,
+                );
             }
 
             try {
@@ -124,19 +112,21 @@ final readonly class MessageChain
             }
 
             foreach ($answers as $id => $answer) {
-                if (isset($items[$id]) && $this->store($items[$id]['group'], $items[$id]['missing'], $answer, $toLocale, $markup)) {
+                if (isset($items[$id]) && $this->store($stored, $items[$id]['item']->group, $items[$id]['missing'], $answer, $toLocale, $markup)) {
                     unset($items[$id]);
                 }
             }
+
+            $stored->flush();
         }
     }
 
     /**
-     * @param array<string, Types> $missing
+     * @param array<array-key, Types> $missing
      *
      * @return bool whether the answer fits the message
      */
-    private function store(Group $group, array $missing, string $answer, string $locale, Markup|null $markup): bool
+    private function store(StoredTranslations $stored, Group $group, array $missing, string $answer, string $locale, Markup|null $markup): bool
     {
         try {
             $original = $this->icu->parse($group->originalPattern);
@@ -164,8 +154,7 @@ final readonly class MessageChain
             $key = SlotKey::base($slot);
 
             if (isset($missing[$key])) { // what a person wrote stays, with its plural forms
-                $source = $this->memory->source($group, $key, $missing[$key]);
-                $this->memory->link($group, $slot, $types, $locale, $source);
+                $stored->writeMachine($group, $slot, $types, $locale, $missing[$key]);
             }
         }
 
