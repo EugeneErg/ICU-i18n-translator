@@ -191,6 +191,7 @@ readonly class Translator
      * @param list<string> $only the languages to take from a file of several (a String Catalog); all when empty
      * @param ImportMode $mode who the texts are from: a person (approves even the same text), a person where
      *                         they differ from the stored ones (a written file read back), or a machine
+     * @param list<string> $except keys (joined with dots) to leave as they are stored
      *
      * @throws TranslatorExceptionInterface
      */
@@ -201,6 +202,7 @@ readonly class Translator
         string $locale,
         array $only = [],
         ImportMode $mode = ImportMode::Manual,
+        array $except = [],
     ): ImportResult {
         return $this->files->importTranslations(
             $format,
@@ -209,6 +211,7 @@ readonly class Translator
             $this->locales->normalize($locale),
             array_map($this->locales->normalize(...), $only),
             $mode,
+            $except,
         );
     }
 

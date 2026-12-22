@@ -708,6 +708,8 @@ $translator->getMachineKeys('messages', 'ru');   // ['auth.login', 'cart.items']
 A file whose format marks machine translations (`Message::$machine`) decides by its marks, message by message; the
 mode applies to the messages it leaves unmarked.
 
+`except:` names keys to leave as they are stored: `importTranslations('json', 'messages', $json, 'ru', except: ['cart.items'])`.
+
 To refresh machine translations — after switching to a better provider, say — remove them; manual ones stay
 and the removed ones are translated again when requested:
 
