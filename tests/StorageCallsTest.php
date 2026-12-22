@@ -50,6 +50,7 @@ final class StorageCallsTest extends TestCase
             'export again' => 5,
             'import of translations' => 8,
             'import of changed translations' => 9,
+            'machine keys' => 5,
         ], $many);
     }
 
@@ -84,6 +85,7 @@ final class StorageCallsTest extends TestCase
         $changed = str_replace('Text', 'Текст', $translated);
         $measured('import of changed translations', static fn () => $translator->importTranslations('json', 'm', $changed, 'ru'));
         $this->assertSame($changed, $translator->getFile('json', 'm', 'ru'));
+        $measured('machine keys', static fn () => $translator->getMachineKeys('m', 'ru'));
 
         return $result;
     }

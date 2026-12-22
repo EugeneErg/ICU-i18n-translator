@@ -363,6 +363,26 @@ final readonly class FileService
     }
 
     /**
+     * @return list<string>
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function machineKeys(string $name, string $locale): array
+    {
+        $tree = $this->trees->file($name);
+        $stored = $this->memory->open(self::messages($tree), [$locale]);
+        $result = [];
+
+        foreach ($tree->messages() as $keys => $node) {
+            if ($node->group !== null && self::machine($node->group, $stored, $locale) === true) {
+                $result[] = implode('.', $keys);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * @return list<Path>
      */
     public function getFileBranch(PathId $parentId): array

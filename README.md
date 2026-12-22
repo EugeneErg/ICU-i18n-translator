@@ -685,6 +685,12 @@ written with `setTranslate()` or imported with `importTranslations()` (and for t
 itself), `null` when the slot has no own translation. Providers only fill empty slots, so they never
 overwrite a manual translation.
 
+`getMachineKeys()` lists the keys of a file that wait for a person, for a review:
+
+```php
+$translator->getMachineKeys('messages', 'ru');   // ['auth.login', 'cart.items']
+```
+
 `importTranslations()` says who the imported texts are from with `mode:`:
 
 | `ImportMode` | Imported texts become |
