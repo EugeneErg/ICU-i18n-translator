@@ -106,6 +106,17 @@ final readonly class ProviderChain
         return new TranslationResult($translated, $failures);
     }
 
+    public function canTranslate(string $toLocale, string|null $fromLocale): bool
+    {
+        foreach ($this->providers as $provider) {
+            if ($provider->canTranslate($toLocale, $fromLocale)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @param (Closure(int, Translated): void)|null $accept throws for a translation of the text at the index that does not fit
      *

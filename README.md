@@ -460,7 +460,9 @@ $translator->getFile('json', 'messages', 'ru');
 - English `one` is the number 1 alone, so it is often written without the number: `one {One post} other {# posts}`.
   Russian `one` is 1, 21, 31…, French 0 and 1: "Один пост" would be shown for 21. When the form has more numbers in the
   target language and `other` shows the number, `one` is translated from it: the provider gets "21 posts", and the file
-  has `one {# пост}`. For a text of 1 alone in every language write `=1 {One post}`: it stays exact. What a person
+  has `one {# пост}`. A model's own `one {Этот пост}` is not taken
+  for the form either, when there is a provider of texts to ask. For a text of 1 alone in every language write
+  `=1 {One post}`: it stays exact. What a person
   wrote stays; `deleteMachineTranslations()` makes providers translate the older texts again.
 - A form with the same text as `other` (Russian `many` is "5 постов" here) is not written into the file twice.
 - `translateMessage()` translates a form once, the first time a number of it is formatted; `getFile()` translates the
