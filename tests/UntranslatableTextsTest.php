@@ -148,6 +148,16 @@ final class UntranslatableTextsTest extends TestCase
     }
 
     #[Test]
+    public function aFormNoProviderTranslatesWithItsNumberIsTranslatedAsItIs(): void
+    {
+        $provider = new RefusingTranslator(['One item' => 'Один товар'], ['21 items']);
+        $translator = self::translator([$provider]);
+
+        $this->assertSame('Один товар', $translator->translateMessage('{n, plural, one {One item} other {# items}}', ['n' => 1], 'ru', 'en'));
+        $this->assertSame([['21 items'], ['One item']], $provider->requests);
+    }
+
+    #[Test]
     public function aMessageOutsideAFileStillFails(): void
     {
         $translator = self::translator([new RefusingTranslator(self::DICTIONARY, ['Bye'])]);

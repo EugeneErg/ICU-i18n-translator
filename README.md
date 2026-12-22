@@ -456,6 +456,11 @@ $translator->getFile('json', 'messages', 'ru');
   ("два поста" or "12 постов" for "2 posts" are not). Otherwise, and when the variant does not show the number at
   all (`one {a post}`), the slot stays **empty**: it uses the translation of the variant it would fall into (`other`
   here), as a human would have to write it. `needsReview` marks such slots; `inheritedFrom` says from which key.
+- English `one` is the number 1 alone, so it is often written without the number: `one {One post} other {# posts}`.
+  Russian `one` is 1, 21, 31…, French 0 and 1: "Один пост" would be shown for 21. When the form has more numbers in the
+  target language and `other` shows the number, `one` is translated from it: the provider gets "21 posts", and the file
+  has `one {# пост}`. For a text of 1 alone in every language write `=1 {One post}`: it stays exact. What a person
+  wrote stays; `deleteMachineTranslations()` makes providers translate the older texts again.
 - A form with the same text as `other` (Russian `many` is "5 постов" here) is not written into the file twice.
 - `translateMessage()` translates a form once, the first time a number of it is formatted; `getFile()` translates the
   forms of the whole file in one request with the variants, and asks again for forms that stayed empty.

@@ -33,6 +33,7 @@ use EugeneErg\IcuI18nTranslator\MarkupFormatterInterface;
 use EugeneErg\IcuI18nTranslator\MergingFormatterInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
+use EugeneErg\IcuI18nTranslator\Plural\WiderForms;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
@@ -85,6 +86,7 @@ final readonly class FileService
         private LocaleNormalizer $locales = new LocaleNormalizer(),
         private MarkedText $marked = new MarkedText(),
         private FileWriter $writer = new FileWriter(),
+        private WiderForms $widerForms = new WiderForms(),
     ) {
     }
 
@@ -457,7 +459,7 @@ final readonly class FileService
             $failures = [];
 
             if ($locale !== $sourceLocale) {
-                $items = $this->variants($tree, $locale);
+                $items = $this->variants($tree, $locale, $markup);
                 // whole messages first; the variants no provider of them translated go one by one
                 $this->messageChain->translate($stored, $items, $locale, $markup);
                 $failures = $this->memory->translateMissing($stored, $items, $locale, $markup);
@@ -728,7 +730,7 @@ final readonly class FileService
      *
      * @throws TranslatorExceptionInterface
      */
-    private function variants(StoredNode $tree, string $locale): array
+    private function variants(StoredNode $tree, string $locale, Markup|null $markup): array
     {
         $messages = [];
 
@@ -752,15 +754,26 @@ final readonly class FileService
         foreach ($messages as ['group' => $group, 'notes' => $notes, 'keys' => $keys]) {
             $cases = $this->icu->cases($this->icu->parse($group->originalPattern));
 
-            foreach ($cases->types as $key => $variant) {
-                $result[] = new MissingVariant($group, (string) $key, $variant, $notes, $keys);
-            }
+            $wider = $this->widerForms->of($cases, $group->locale, $locale);
 
-            // the plural forms of the language that the message has not, from the variants they come from
-            foreach ($this->localeVariator->keys($this->localeVariator->forLocale($cases->variator, $locale)) as $slot) {
-                if (SlotKey::isDerived($slot) && isset($cases->types[(int) SlotKey::base($slot)])) {
-                    $result[] = new MissingVariant($group, $slot, $cases->types[(int) SlotKey::base($slot)], $notes, $keys);
+            // every variant, then the plural forms of the language that the message has not, from the variants they come from
+            $slots = [
+                ...array_map('strval', array_keys($cases->types)),
+                ...array_filter(
+                    $this->localeVariator->keys($this->localeVariator->forLocale($cases->variator, $locale)),
+                    SlotKey::isDerived(...),
+                ),
+            ];
+
+            foreach ($slots as $slot) {
+                $variant = $cases->types[(int) SlotKey::base($slot)];
+                $like = WiderForms::like($wider, $cases, $slot);
+
+                if ($like !== null && $markup !== null && $this->marked->difference($variant, $like['variant'], $markup) !== null) {
+                    $like = null; // the translation has to keep the markup of its own variant
                 }
+
+                $result[] = new MissingVariant($group, $slot, $variant, $notes, $keys, $like);
             }
         }
 

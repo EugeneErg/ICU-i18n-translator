@@ -20,6 +20,8 @@ final readonly class MissingVariant
      * @param Types $variant the variant of the slot, for such a form the one it comes from
      * @param list<string> $notes what the file explains about the message
      * @param list<string> $keys the names of the message in the file
+     * @param array{slot: string, variant: Types}|null $like what to translate for the slot instead of its variant, whose
+     *                                                       text is for one number of the form only (see WiderForms)
      */
     public function __construct(
         public Group $group,
@@ -27,6 +29,12 @@ final readonly class MissingVariant
         public Types $variant,
         public array $notes = [],
         public array $keys = [],
+        public array|null $like = null,
     ) {
+    }
+
+    public function asItIs(): self
+    {
+        return new self($this->group, $this->slot, $this->variant, $this->notes, $this->keys);
     }
 }

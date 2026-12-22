@@ -10,6 +10,7 @@ use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
+use EugeneErg\IcuI18nTranslator\Plural\WiderForms;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
@@ -38,6 +39,7 @@ final readonly class MessageService
         private VariantTranslator $variantTranslator,
         private IcuMessages $icu,
         private LocaleVariator $localeVariator,
+        private WiderForms $widerForms = new WiderForms(),
     ) {
     }
 
@@ -84,7 +86,7 @@ final readonly class MessageService
         $stored = $this->memory->open([$group], [$toLocale]);
 
         if ($stored->find($group, $slot, $toLocale) === null) {
-            $this->translate($stored, $group, $slot, $variant, $toLocale);
+            $this->translate($stored, $group, $slot, $cases, $toLocale);
         }
 
         return $this->icu->format($toLocale, $stored->find($group, $slot, $toLocale)->pattern ?? (string) $variant, $values);
@@ -93,9 +95,10 @@ final readonly class MessageService
     /**
      * @throws TranslatorExceptionInterface
      */
-    private function translate(StoredTranslations $stored, Group $group, string $slot, Types $variant, string $locale): void
+    private function translate(StoredTranslations $stored, Group $group, string $slot, Cases $cases, string $locale): void
     {
         $key = SlotKey::base($slot);
+        $variant = $cases->types[$key];
 
         if ($group->locale === $locale) {
             $stored->source($group, $key, $variant);
@@ -107,10 +110,12 @@ final readonly class MessageService
         // the whole message first, the needed variant alone if no provider of messages could
         $this->messageChain->translate($stored, [new MissingVariant($group, $key, $variant)], $locale);
 
+        $wider = $this->widerForms->of($cases, $group->locale, $locale);
+
         // a plural form that the message has not, then the variant it comes from
         foreach ($slot === $key ? [$key] : [$slot, $key] as $missing) {
             if ($stored->find($group, $slot, $locale) === null) {
-                $failures = $this->memory->translateMissing($stored, [new MissingVariant($group, $missing, $variant)], $locale);
+                $failures = $this->memory->translateMissing($stored, [new MissingVariant($group, $missing, $variant, like: WiderForms::like($wider, $cases, $missing))], $locale);
 
                 if ($failures !== []) {
                     throw $failures[$group->id->value];
@@ -155,6 +160,9 @@ final readonly class MessageService
 
         if ($fromLocale === $toLocale) {
             $stored->source($group, $key, $variant);
+        } elseif (isset($this->widerForms->of($cases, $fromLocale, $toLocale)[$key])) {
+            // now that the language is known: the text is for one number of the form, the form has more
+            $this->translate($stored, $group, $key, $cases, $toLocale);
         } else {
             $stored->writeMachine($group, $key, $result->types[0], $toLocale, $variant);
         }
