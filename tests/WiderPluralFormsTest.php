@@ -197,6 +197,17 @@ final class WiderPluralFormsTest extends TestCase
     }
 
     #[Test]
+    public function aModelThatShowsTheNumberIsTakenWhole(): void
+    {
+        $answer = '{n, plural, one {# товарик} few {# товарика} many {# товариков} other {# товара}}';
+        $model = new CallbackMessageTranslator(static fn (SourceMessage $message): string => $answer);
+        $factory = new TranslatorFactory(self::DICTIONARY, providers: [$model]);
+
+        $this->assertSame('21 товарик', $factory->translator->translateMessage(self::ITEMS, ['n' => 21], 'ru', 'en'));
+        $this->assertSame([], $factory->machine->requests);
+    }
+
+    #[Test]
     public function withoutAProviderOfTextsTheModelIsTaken(): void
     {
         $answer = '{n, plural, one {Этот товар} few {# товара} many {# товаров} other {# товара}}';
