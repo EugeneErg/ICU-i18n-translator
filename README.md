@@ -710,7 +710,8 @@ final class LlmTranslator implements MessageTranslatorInterface
     /** @param array<string, SourceMessage> $messages */
     public function translateMessages(array $messages, string $fromLocale, string $toLocale): array
     {
-        // one request for all $messages ($message->message is ICU, $message->context what it is about);
+        // one request for all $messages ($message->message is ICU, $message->context what it is about,
+        // $message->note what the file explains, $message->keys its names in the file: "menu.open");
         // return ICU messages in $toLocale by the same ids, leave out what failed
     }
 
@@ -724,6 +725,12 @@ selectors, plural forms of the target language. An answer that fails the check, 
 provider that throws goes to the next provider of messages, and in the end to the `TranslatorInterface`
 providers variant by variant. Answers are stored as machine translations; manual translations of the message
 stay. `translateText()` does not use them: plain text has no forms to agree.
+
+The keys tell a model what a short text is where the file explains nothing (PHP arrays, JSON): "Open" under
+`menu.open` is a verb. They are a hint and not part of what a translation is stored under: renaming a key keeps the
+translation, and one text under several keys has one translation, given all of them; a `context` tells such texts
+apart. A key that is the text itself (gettext, the JSON files of Laravel) is not given, nor are keys in
+`translateMessage()`, which has none.
 
 ### Locales
 

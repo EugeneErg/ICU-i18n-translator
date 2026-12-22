@@ -43,7 +43,7 @@ final class MessageTranslationTest extends TestCase
 
         $this->assertSame($this->json(['p' => self::POSTS_RU_FILE]), $factory->translator->getFile('json', 'm', 'ru'));
         $this->assertSame([], $factory->machine->requests, 'no variant was sent');
-        $this->assertEquals([['from' => 'en', 'to' => 'ru', 'messages' => ['m1' => new SourceMessage(self::POSTS)]]], $messages->requests);
+        $this->assertEquals([['from' => 'en', 'to' => 'ru', 'messages' => ['m1' => new SourceMessage(self::POSTS, keys: ['p'])]]], $messages->requests);
 
         $translates = $factory->translator->getTranslates($this->group($store, self::POSTS)->id, 'ru');
         $this->assertTrue($translates[1]->machine);

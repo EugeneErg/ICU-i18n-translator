@@ -10,6 +10,7 @@ use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\CallbackMessageTranslator;
+use Tests\Support\IcuJsonFormatter;
 use Tests\Support\NotedJsonFormatter;
 
 use const JSON_UNESCAPED_UNICODE;
@@ -24,7 +25,7 @@ final class MessageNotesTest extends TestCase
     private const DICTIONARY = ['Open' => 'Открыть', 'Save' => 'Сохранить'];
 
     /**
-     * @param array<string, mixed> $data
+     * @param array<array-key, mixed> $data
      */
     private static function json(array $data): string
     {
@@ -104,8 +105,45 @@ final class MessageNotesTest extends TestCase
         $translator->getFile('json', 'm', 'ru');
 
         $this->assertEquals(
-            ['m1' => new SourceMessage('Save', 'editor', "A button\nA menu item"), 'm2' => new SourceMessage('Open', 'editor')],
+            ['m1' => new SourceMessage('Save', 'editor', "A button\nA menu item", ['a', 'b', 'c', 'd']), 'm2' => new SourceMessage('Open', 'editor', keys: ['e'])],
             $messages->requests[0]['messages'],
         );
+    }
+
+    #[Test]
+    public function providersOfMessagesGetTheKeysThatSaySomething(): void
+    {
+        $store = new InMemoryStore();
+        $messages = new CallbackMessageTranslator(static fn (): string|null => null);
+        $translator = (new InMemoryTranslator(['json' => new IcuJsonFormatter()], self::DICTIONARY, [$messages], $store))->translator;
+        $translator->addFile('json', 'm', self::json([
+            'menu' => ['open' => 'Open'],
+            'status' => ['open' => 'Open'],
+            'Save' => 'Save', // the key is the text, as in the JSON files of Laravel
+            'Hello :name' => 'Hello {name}',
+            "menu\x04Close" => 'Close', // gettext: the context and the text
+            '0' => 'First',
+            'steps' => ['0' => 'Second'],
+        ]), 'en');
+        $translator->getFile('json', 'm', 'ru');
+
+        $this->assertSame(
+            ['Open' => ['menu.open', 'status.open'], 'Save' => [], 'Hello {name}' => [], 'Close' => [], 'First' => [], 'Second' => ['steps.0']],
+            array_column(array_map(static fn (SourceMessage $message): array => [$message->message, $message->keys], $messages->requests[0]['messages']), 1, 0),
+        );
+        $this->assertCount(6, $store->groups, 'a key is a hint: one text has one translation');
+    }
+
+    #[Test]
+    public function renamingAKeyKeepsTheTranslation(): void
+    {
+        $messages = new CallbackMessageTranslator(static fn (): string => 'Открыть');
+        $translator = (new InMemoryTranslator(['json' => new IcuJsonFormatter()], self::DICTIONARY, [$messages]))->translator;
+        $translator->addFile('json', 'm', self::json(['menu' => ['open' => 'Open']]), 'en');
+        $translator->getFile('json', 'm', 'ru');
+        $translator->addFile('json', 'm', self::json(['toolbar' => ['open' => 'Open']]), 'en');
+
+        $this->assertSame(self::json(['toolbar' => ['open' => 'Открыть']]), $translator->getFile('json', 'm', 'ru'));
+        $this->assertCount(1, $messages->requests);
     }
 }

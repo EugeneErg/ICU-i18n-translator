@@ -44,9 +44,10 @@ final readonly class MessageChain
     /**
      * @param iterable<Group> $groups
      * @param array<string, list<string>> $notes what the files explain about the messages, by group id
+     * @param array<string, list<string>> $keys the names of the messages in the file, by group id
      * @param Markup|null $markup the markup of the texts, when they are XML
      */
-    public function translate(iterable $groups, string $locale, array $notes = [], Markup|null $markup = null): void
+    public function translate(iterable $groups, string $locale, array $notes = [], array $keys = [], Markup|null $markup = null): void
     {
         if ($this->providers === []) {
             return;
@@ -65,7 +66,7 @@ final readonly class MessageChain
 
             if ($missing !== []) {
                 $note = $notes[$group->id->value] ?? [];
-                $pending[$group->locale][] = ['group' => $group, 'missing' => $missing, 'note' => $note === [] ? null : implode("\n", $note)];
+                $pending[$group->locale][] = ['group' => $group, 'missing' => $missing, 'note' => $note === [] ? null : implode("\n", $note), 'keys' => $keys[$group->id->value] ?? []];
             }
         }
 
@@ -94,7 +95,7 @@ final readonly class MessageChain
     }
 
     /**
-     * @param list<array{group: Group, missing: array<string, Types>, note: string|null}> $items
+     * @param list<array{group: Group, missing: array<string, Types>, note: string|null, keys: list<string>}> $items
      */
     private function ask(string $fromLocale, string $toLocale, array $items, Markup|null $markup): void
     {
@@ -113,7 +114,7 @@ final readonly class MessageChain
             $messages = [];
 
             foreach ($items as $id => $item) {
-                $messages[$id] = new SourceMessage($item['group']->originalPattern, $item['group']->context, $item['note']);
+                $messages[$id] = new SourceMessage($item['group']->originalPattern, $item['group']->context, $item['note'], $item['keys']);
             }
 
             try {

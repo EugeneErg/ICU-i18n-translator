@@ -97,6 +97,19 @@ final readonly class FileService
     }
 
     /**
+     * The name of a message in its file, "menu.open", or null when it says nothing of the message: it is the text
+     * itself, as in gettext and the JSON files of Laravel, or a bare number.
+     *
+     * @param non-empty-list<string> $path
+     */
+    private static function name(array $path, string $text): string|null
+    {
+        $name = implode('.', $path);
+
+        return $path[count($path) - 1] === $text || preg_match('/^[^\\s\\p{C}]*\\p{L}[^\\s\\p{C}]*$/Du', $name) !== 1 ? null : $name;
+    }
+
+    /**
      * The stored file becomes equal to the source language of $content; the other languages
      * the file holds (an XLIFF target, a String Catalog) are imported as translations.
      *
@@ -299,9 +312,10 @@ final readonly class FileService
             if ($locale !== $sourceLocale) {
                 $items = [];
                 $notes = [];
-                $this->collectVariants($root->id, $locale, $items, $notes);
+                $keys = [];
+                $this->collectVariants($root->id, $locale, $items, $notes, $keys);
                 // whole messages first; the variants no provider of them translated go one by one
-                $this->messageChain->translate(array_column($items, 'group'), $locale, $notes, $markup);
+                $this->messageChain->translate(array_column($items, 'group'), $locale, $notes, $keys, $markup);
                 $this->memory->translateMissing($items, $locale, $markup);
             }
 
@@ -535,18 +549,20 @@ final readonly class FileService
 
     /**
      * Variants of every message of the branch that are not in $locale yet, and the notes
-     * of the messages by group: one message may stand under several keys.
+     * and names of the messages by group: one message may stand under several keys.
      *
      * @param list<array{group: Group, key: string, variant: Types}> $items
      * @param array<string, list<string>> $notes
+     * @param array<string, list<string>> $keys
+     * @param list<string> $branch the keys from the root of the file to $pathId
      *
      * @throws TranslatorExceptionInterface
      */
-    private function collectVariants(PathId $pathId, string $locale, array &$items, array &$notes): void
+    private function collectVariants(PathId $pathId, string $locale, array &$items, array &$notes, array &$keys, array $branch = []): void
     {
         foreach ($this->readPaths->listByParentId($pathId) as $path) {
             if ($path->groupId === null) {
-                $this->collectVariants($path->id, $locale, $items, $notes);
+                $this->collectVariants($path->id, $locale, $items, $notes, $keys, [...$branch, $path->value]);
 
                 continue;
             }
@@ -559,6 +575,12 @@ final readonly class FileService
 
             if ($path->note !== null && !in_array($path->note, $notes[$group->id->value] ?? [], true)) {
                 $notes[$group->id->value][] = $path->note;
+            }
+
+            $name = self::name([...$branch, $path->value], $group->originalPattern);
+
+            if ($name !== null) {
+                $keys[$group->id->value][] = $name;
             }
 
             $cases = $this->icu->cases($this->icu->parse($group->originalPattern));
