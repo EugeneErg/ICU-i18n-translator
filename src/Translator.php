@@ -88,6 +88,7 @@ readonly class Translator
             $icu,
             glossary: $glossary,
             texts: $texts,
+            localeVariator: $localeVariator,
         );
 
         $this->messages = new MessageService(

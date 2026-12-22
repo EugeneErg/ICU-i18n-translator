@@ -10,6 +10,8 @@ use EugeneErg\IcuI18nTranslator\Glossary;
 use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
+use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
+use EugeneErg\IcuI18nTranslator\Plural\PluralRules;
 use EugeneErg\IcuI18nTranslator\Plural\SampledVariant;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Plural\WiderForms;
@@ -17,6 +19,7 @@ use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use Exception;
 
+use function count;
 use function is_string;
 
 /**
@@ -41,6 +44,8 @@ final readonly class MessageChain
         private Glossary $glossary = new Glossary(),
         private Words $words = new Words(),
         private WiderForms $widerForms = new WiderForms(),
+        private LocaleVariator $localeVariator = new LocaleVariator(),
+        private PluralRules $pluralRules = new PluralRules(),
         private ProviderChain $texts = new ProviderChain([]),
     ) {
     }
@@ -164,9 +169,12 @@ final readonly class MessageChain
             }
         }
 
-        // "Delete this file?" for a form that is 21 files too: the variants path has it translated with a number of the
-        // form, when there is a provider of texts; without one, a text right for 1 at least is better than none
-        $oneNumber = $this->texts->canTranslate($locale, $group->locale) ? $this->widerForms->of($cases, $group->locale, $locale) : [];
+        // a text that lost an argument ("The winners are chosen" for "# winners are chosen"), or "Delete this file?" for
+        // a form that is 21 files too: the variants path has them translated, and checks them, when there is a provider
+        // of texts; without one, such a text is better than none
+        $checked = $this->texts->canTranslate($locale, $group->locale);
+        $oneNumber = $checked ? $this->widerForms->of($cases, $group->locale, $locale) : [];
+        $paths = $checked ? $this->localeVariator->paths($this->localeVariator->forLocale($cases->variator, $locale)) : [];
 
         foreach ($slots as $slot => $types) {
             $slot = (string) $slot;
@@ -176,12 +184,41 @@ final readonly class MessageChain
                 continue;
             }
 
+            if ($checked && $this->losesArgument($variants[$key], $types, $paths[$slot] ?? [], $locale)) {
+                continue;
+            }
+
             if (isset($missing[$key])) { // what a person wrote stays, with its plural forms
                 $stored->writeMachine($group, $slot, $types, $locale, $missing[$key]);
             }
         }
 
         return true;
+    }
+
+    /**
+     * Whether the translation does not show an argument its variant shows. The number of a plural may be left out where
+     * it is one number: German "Eine Datei" for "# file", the Arabic dual.
+     *
+     * @param array<string, string> $path the choices that lead to the variant, by dimension
+     */
+    private function losesArgument(Types $variant, Types $translated, array $path, string $locale): bool
+    {
+        foreach (array_diff($variant->getAllVariables(), $translated->getAllVariables()) as $argument) {
+            $isOneNumber = false;
+
+            foreach (['plural', 'selectordinal'] as $type) {
+                $choice = $path[$type . '|' . $argument] ?? null;
+                $isOneNumber = $isOneNumber
+                    || ($choice !== null && (str_starts_with($choice, '=') || count($this->pluralRules->samples($locale, $type)[$choice] ?? []) === 1));
+            }
+
+            if (!$isOneNumber) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
