@@ -150,20 +150,23 @@ class DoctrineGroupRepository implements
     ReadGroupRepositoryInterface,
     WriteGroupRepositoryInterface
 {
-    public function findByPattern(string $originalPattern, ?string $context, ?string $locale = null): ?Group
+    public function findByPatterns(array $originalPatterns, ?string $locale = null): array
     {
-        // SELECT ... WHERE original_pattern = ? AND context <=> ? AND (locale = ? OR ? IS NULL)
+        // SELECT ... WHERE original_pattern IN (?, ?, …) AND (locale = ? OR ? IS NULL)
     }
 
-    public function create(string $originalPattern, string $pattern, ?string $context, string $locale): Group
+    public function createMany(array $groups): array
     {
-        // INSERT INTO groups ...
-        return new Group(new GroupId($id), $originalPattern, $pattern, $locale, $context);
+        // INSERT INTO groups ... for every NewGroup; returns a Group for each, in the same order
     }
 
-    // ... find(), list(), delete()
+    // ... findMany(), list(), delete()
 }
 ```
+
+Everything is read and written in lists: `getFile()` of a file makes the same few calls (five when nothing is
+missing) for ten messages and for ten thousand. A list may be longer than a query of your database allows
+(`IN (…)`, bound parameters): split it inside the repository.
 
 ### 2. Providers: TranslatorInterface
 
@@ -179,74 +182,91 @@ Ready ones are packages: [deepl](https://github.com/EugeneErg/deepl-icu-i18n-tra
 — here over DeepL's own client:
 
 ```php
-use EugeneErg\IcuI18nTranslator\TranslatorInterface;
+use DeepL\DeepLClient;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceText;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationRequest;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationResult;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
+use EugeneErg\IcuI18nTranslator\TranslatorInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
-use DeepL\Translator as DeepLClient;
 
-class DeepLTranslator implements TranslatorInterface
+final readonly class DeepLTranslator implements TranslatorInterface
 {
-    public function __construct(private DeepLClient $client) {}
-
-    /**
-     * $pattern is a mixed array of plain strings and Variable objects.
-     * Variables represent ICU placeholders like {count} or {price, number, currency}.
-     * YOU MUST NOT translate Variable objects — pass them through unchanged.
-     */
-    public function translate(array $pattern, string $fromLocale, string $toLocale, ?string $context = null): array
+    public function __construct(private DeepLClient $client)
     {
-        // Encode Variables as XML tags that DeepL will leave untouched
-        $text = '';
-        foreach ($pattern as $part) {
-            $text .= $part instanceof Variable
-                ? "<keep id=\"{$part->value}\"/>"
-                : $part;
-        }
-
-        $result = $this->client->translateText(
-            $text,
-            $fromLocale,
-            $toLocale,
-            ['tag_handling' => 'xml', 'ignore_tags' => ['keep'], 'context' => $context]
-        );
-
-        // Decode XML tags back to Variable objects
-        return $this->decode($result->text, $pattern);
-    }
-
-    public function translateWithDetect(array $pattern, string $toLocale, ?string $context = null): Translated
-    {
-        // Same encoding, but fromLocale is null — API detects it
-        $result = $this->client->translateText(..., null, $toLocale, [...]);
-        return new Translated(
-            locale: strtolower($result->detectedSourceLang),
-            pattern: $this->decode($result->text, $pattern),
-        );
     }
 
     public function canTranslate(string $toLocale, ?string $fromLocale = null): bool
     {
         $supported = ['en', 'de', 'fr', 'es', 'it', 'nl', 'pl', 'ru', 'ja', 'zh'];
-        return in_array(strtolower($toLocale), $supported, true)
-            && ($fromLocale === null || in_array(strtolower($fromLocale), $supported, true));
+
+        return in_array($toLocale, $supported, true) && ($fromLocale === null || in_array($fromLocale, $supported, true));
     }
 
-    private function decode(string $text, array $originalPattern): array
+    public function translate(TranslationRequest $request): TranslationResult
     {
-        $variables = array_filter($originalPattern, fn($p) => $p instanceof Variable);
-        $parts = preg_split('/(<keep id="\d+"\/> ?)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
-        $result = [];
-        foreach ($parts as $part) {
-            if (preg_match('/<keep id="(\d+)"\/>/', $part, $m)) {
-                $result[] = $variables[(int)$m[1]];
-            } elseif ($part !== '') {
-                $result[] = $part;
+        // DeepL takes one context per call: the texts go by context, their numbers are kept
+        $byContext = [];
+        foreach ($request->texts as $index => $text) {
+            $byContext[$text->context ?? ''][$index] = $this->encode($text);
+        }
+
+        $translated = [];
+        $failures = [];
+        foreach ($byContext as $context => $texts) {
+            try {
+                $results = $this->client->translateText(array_values($texts), $request->fromLocale, $request->toLocale, [
+                    'tag_handling' => 'xml',
+                    'context' => (string) $context,
+                ]);
+                foreach (array_keys($texts) as $position => $index) {
+                    $translated[$index] = new Translated(
+                        $this->decode($results[$position]->text),
+                        $results[$position]->detectedSourceLang,   // used when $request->fromLocale is null
+                    );
+                }
+            } catch (\DeepL\DeepLException $exception) {
+                $failures += array_fill_keys(array_keys($texts), $exception);   // the other contexts are kept
             }
         }
-        return $result;
+
+        return new TranslationResult($translated, $failures);
+    }
+
+    private function encode(SourceText $text): string
+    {
+        // a Variable is a placeholder of an argument ({count}): it must come back as it is
+        return implode('', array_map(
+            fn (string|Variable $part) => $part instanceof Variable ? "<x id=\"{$part->value}\"/>" : htmlspecialchars($part, ENT_XML1),
+            $text->pattern,
+        ));
+    }
+
+    /** @return list<string|Variable> */
+    private function decode(string $text): array
+    {
+        $pattern = [];
+        foreach (preg_split('~<x id="(\d+)"\s*/>~', $text, -1, PREG_SPLIT_DELIM_CAPTURE) as $position => $part) {
+            if ($position % 2 === 1) {
+                $pattern[] = new Variable((int) $part);
+            } elseif ($part !== '') {
+                $pattern[] = html_entity_decode($part, ENT_XML1);
+            }
+        }
+
+        return $pattern;
     }
 }
 ```
+
+- `$request->texts` are all the texts to translate at once, each once; the result names them by the same numbers.
+- A text it could not translate goes to `failures` with the reason, or is left out: the others are kept, and only
+  that one goes to the next provider. Throw only when the whole request failed (the service is down, a wrong key):
+  when every provider throws, so does `getFile()`.
+- `$request->fromLocale` is null when the language is not known (`translateText('Hello', 'de')`): detect it and
+  return it in `Translated::$locale`.
+- `SourceText` has what is known of the text: `context`, `note` (what the file explains to translators) and `keys`
+  (its names in the file). Use what your service has a place for.
 
 ### 3. Choose file formats
 
@@ -437,7 +457,7 @@ $translator->getFile('json', 'messages', 'ru');
   here), as a human would have to write it. `needsReview` marks such slots; `inheritedFrom` says from which key.
 - A form with the same text as `other` (Russian `many` is "5 постов" here) is not written into the file twice.
 - `translateMessage()` translates a form once, the first time a number of it is formatted; `getFile()` translates the
-  forms of the whole file in one batch with the variants, and asks again for forms that stayed empty.
+  forms of the whole file in one request with the variants, and asks again for forms that stayed empty.
 - A slot can be written by hand: `setTranslate($group->id, '1@plural:count=few', 'ru', '{count} поста')`.
 - The forms come from CLDR rules of the target language (php-intl). Exact options (`=0`) that cover all numbers of a category make its slot unnecessary.
 - An empty slot is formatted exactly as the variant it falls into; this is checked by tests on several languages.
@@ -495,6 +515,29 @@ its new text, removed keys disappear, a key may turn from a message into a neste
 Messages are shared: every file (and every `translateMessage()` call) with the same text uses one group and
 its translations, so changing one file never loses translations used by another, and groups are never
 deleted automatically.
+
+### Contexts
+
+One text may have two meanings, "Open" of a menu and "Open" of an order, and two translations in most languages.
+A context tells them apart: it is a part of what a translation is stored under, and providers get it. Gettext and
+XLIFF files have a place for it; for formats that have not (PHP arrays, JSON) it is given by the keys:
+
+```php
+$result = $translator->addFile('json', 'messages', $json, 'en', contexts: [
+    'order.status.*' => 'state of an order',
+    '*.button' => 'command on a button',
+]);
+
+$result->unusedContexts; // patterns no message has: a typo, perhaps
+```
+
+`*` is any part of a key, dots included, and the first pattern that fits a key counts. `context:` is that of the whole
+file; the two and the one of the message are joined: `"shop / state of an order"`.
+
+A message that gets a new context is translated again, for it. Its old translation made by a provider is not taken
+back from a file read with `ImportMode::Changes`: it is what the context was given to correct. That needs the stored
+translations; with an empty storage nothing tells who made the text, and it counts as a person's: delete the line from
+the translated file once.
 
 ### Import ready translations
 
@@ -589,9 +632,8 @@ try {
 ```
 
 Each translation is then tried alone to find those that fail; a failure no translation has alone (a message of the
-source, the file as a whole) is thrown as it was. A batch nothing of which any provider translated is thrown too
-(`TranslationFailedException`): that is the providers failing — down, out of their quota — not a text, and asking
-again for every text would only wait for them.
+source, the file as a whole) is thrown as it was. A request of several texts that every provider fails as a whole is thrown too
+(`TranslationFailedException`): they are down or out of their quota, and it is not the texts.
 
 ### Browse and edit translations
 
@@ -621,7 +663,7 @@ $translator->deleteTranslateFromGroup($group->id, key: '0', locale: 'fr');
 
 ### Multiple translation backends
 
-If you have multiple API keys or want a fallback chain, register several translators. They are tried in order among those whose `canTranslate()` returns `true`. A provider is skipped and the next one is tried when it throws, when it loses or invents an argument placeholder (the translated `{count}` must come back exactly), or when it cannot detect the source language. If every suitable provider fails, `TranslationFailedException` is thrown with the last failure as `getPrevious()`:
+If you have multiple API keys or want a fallback chain, register several translators. They are tried in order among those whose `canTranslate()` returns `true`, text by text: a text that a provider fails, leaves out or spoils (loses or invents an argument placeholder: the translated `{count}` must come back exactly) goes to the next one, the rest is kept. If every suitable provider fails, `TranslationFailedException` is thrown with the last failure as `getPrevious()`:
 
 ```php
 $translator = new Translator(
@@ -670,30 +712,6 @@ $translator->approveMachineTranslations($group->id, 'ru');          // one messa
 $translator->approveMachineTranslations($group->id, 'ru', '1@plural:count=few');   // one form
 ```
 
-### Batch translation
-
-`getFile()` collects every variant of the file that is missing in the requested language and sends them
-together: one request per source language and context, each distinct text once. A provider gets the whole
-batch when it implements `BatchTranslatorInterface`:
-
-```php
-final class DeepLTranslator implements BatchTranslatorInterface
-{
-    public function translateBatch(array $patterns, string $fromLocale, string $toLocale, ?string $context = null): array
-    {
-        // one API call for all $patterns, results in the same order
-    }
-
-    // translate(), translateWithDetect(), canTranslate() as for TranslatorInterface
-}
-```
-
-Other providers receive the texts one by one. Failures are handled per text: a text that a provider spoils
-(lost placeholder, wrong number of results, exception) is asked from the next provider, the rest is kept. A batch
-provider that translated some texts and not the others throws `PartialBatchException` with the ones it did (by their
-position in the batch) and the reason: only the rest goes to the next provider, where any other exception costs the
-whole batch.
-
 ### Whole messages
 
 A provider that understands ICU — a language model, say — can translate a message whole: every plural
@@ -728,8 +746,8 @@ stay. `translateText()` does not use them: plain text has no forms to agree.
 
 The keys tell a model what a short text is where the file explains nothing (PHP arrays, JSON): "Open" under
 `menu.open` is a verb. They are a hint and not part of what a translation is stored under: renaming a key keeps the
-translation, and one text under several keys has one translation, given all of them; a `context` tells such texts
-apart. A key that is the text itself (gettext, the JSON files of Laravel) is not given, nor are keys in
+translation, and one text under several keys has one translation, given all of them; a [context](#contexts) tells such
+texts apart. A key that is the text itself (gettext, the JSON files of Laravel) is not given, nor are keys in
 `translateMessage()`, which has none.
 
 ### Locales
@@ -740,6 +758,38 @@ Locales are normalized with php-intl before use, so `EN`, `en`, `en-us`, `en_US`
 to the ICU spelling once, e.g. `UPDATE … SET locale = 'en_US' WHERE locale = 'en-US'`.
 
 ---
+
+## Upgrading to 5.x
+
+5.0 reads and writes the storage in lists, and has one way to ask a provider. Nothing changes for those who use
+`Translator` with ready packages: update them together. The tables stay as they are.
+
+**Providers.** `TranslatorInterface` is `canTranslate()` and `translate(TranslationRequest $request): TranslationResult`
+(see [Providers](#2-providers-translatorinterface)):
+
+- `BatchTranslatorInterface` is gone: every request is a list of texts. `translateWithDetect()` is a request with
+  `fromLocale` null.
+- `PartialBatchException` is gone: return the failures in `TranslationResult`.
+- A text comes with its own context, note and keys. A request may have texts of several contexts.
+- `new Translated($pattern, $locale)`: the arguments changed places, and the language is optional.
+
+**Repositories.**
+
+| Was | Is |
+|---|---|
+| `ReadGroup::find()`, `findByPattern()` | `findMany()`, `findByPatterns()` (in every context) |
+| `WriteGroup::create()` | `createMany(list<NewGroup>)` |
+| `ReadPath::findById()`, `findChild()`, `listByParentId()` | `find()`, `listByParentIds()` |
+| `WritePath::create()`, `delete()` | `createMany(list<NewPath>)`, `deleteMany()` |
+| `ReadTranslate::find()` | `findByPattern()` (any language), `findMany()` |
+| `ReadTranslate::findByGroup()`, `groupListByKey()`, `keysListByKey()`, `groupLinksByKey()` | `links()` |
+| `WriteTranslate::create()` | `createMany()` |
+| `WriteGroupTranslate::create()`, `deleteByGroupId()` | `createMany()`, `deleteMany()` |
+
+`Entities\GroupTranslate` holds the `Translate` itself instead of its id.
+
+**Behaviour.** The stored order of a file always follows the file. A text no provider translated is asked once in a call
+instead of twice.
 
 ## Upgrading to 4.x
 
@@ -792,7 +842,6 @@ All exceptions implement `TranslatorExceptionInterface`:
 | `InvalidLocaleException` | An empty or malformed locale |
 | `InvalidPaginationException` | `getGroups()`/`getFiles()` called with a page or page size below 1 |
 | `UnwritableMessagesException` | `getFile()`/`updateFile()`/`updateFileFromTemplate()`: some translations are left out — the format cannot write them, or no provider made them; `$content` is the file without them, `$messages` what was left out and why |
-| `PartialBatchException` | thrown by a batch provider: the texts it translated (`$translated`, by position) are kept, the rest go to the next provider |
 | `UnsupportedLanguagesException` | `getFile()` asked for more languages than the format holds, or for none |
 | `SourceLanguageMissingException` | `addFile()` of a file without its source language (a translation: use `importTranslations()`) |
 
@@ -811,16 +860,18 @@ try {
 ## Architecture
 
 ```
-Translator                          facade, public API (constructor and methods unchanged)
+Translator                          facade, public API
 ├── Services\MessageService         translateText() / translateMessage()
 ├── Services\FileService            addFile() / getFile() / file tree
 ├── Services\FileWriter             a file without the translations its format cannot write
 ├── Services\CatalogService         getGroups() / getTranslates() / setTranslate() / delete…()
 │
-├── Translation\TranslationMemory   stored translations of variants: reuse or translate and store
-├── Translation\VariantTranslator   one variant → providers, ICU arguments and tags as checked placeholders
+├── Services\FileTree               files in the storage: read by levels, written where they changed
+├── Translation\TranslationMemory   translates what is missing
+├── Translation\StoredTranslations  the translations of a call: read at once, changed in memory, written at once
+├── Translation\VariantTranslator   variants → providers, ICU arguments and tags as checked placeholders
 ├── Markup\MarkedText               XML markup of messages: words and tags, the same tags in a translation
-├── Translation\ProviderChain       TranslatorInterface[] in order, with fallback, batches (BatchTranslatorInterface)
+├── Translation\ProviderChain       TranslatorInterface[] in order, a failed text goes to the next
 ├── Translation\MessageChain        MessageTranslatorInterface[]: whole messages, checked, before the variants
 ├── Plural\LocaleVariator           plural form slots of the target language (PluralRules, SlotKey)
 ├── Services\IcuMessages            parsing/formatting with translator exceptions
@@ -838,7 +889,9 @@ Read and Write repositories are separate interfaces. This lets you point reads a
 Repository contracts worth knowing:
 
 - `WriteTranslateRepositoryInterface::delete()` also removes the group links of the translate and clears it as a source (a cascade / "set null" foreign key does this).
-- `ReadTranslateRepositoryInterface::groupLinksByKey()` returns the group links in a locale; a link with `source_id` is a machine translation (no schema change: the column already exists).
+- `ReadTranslateRepositoryInterface::links()` returns the links of groups with their translates; a link with `source_id` is a machine translation.
+- `ReadPathRepositoryInterface::listByParentIds()` keeps the order of creation: it is the order of the file.
+- Texts are compared exactly, case and spaces included: mind the collation of your database.
 - `WriteGroupRepositoryInterface::delete()` is never called by the library: groups are shared translation memory.
 
 The services are `@internal`: use them through `Translator`.
@@ -853,8 +906,8 @@ composer fix        # apply code style (Laravel Pint, rules in pint.json)
 composer coverage   # coverage report (needs pcov or xdebug)
 ```
 
-Besides unit tests with mocks, `tests/PluralSlotsTest.php` runs the translator end to end on in-memory
-repositories (`tests/Support`) and checks the output with php-intl (`EquivalenceChecker` of the parser).
+The tests run the translator end to end on in-memory repositories (`src/Testing`). `tests/StorageCallsTest.php` checks
+that the number of calls does not grow with the file; `tests/PluralSlotsTest.php` checks the output with php-intl (`EquivalenceChecker` of the parser).
 
 ---
 
@@ -862,7 +915,8 @@ repositories (`tests/Support`) and checks the output with php-intl (`Equivalence
 
 | Version | Since | Bug fixes | Security fixes |
 |---|---|---|---|
-| 4.x — LTS | 2026-12-01 | until 5.0 | until 2028-12-01 |
+| 5.x — LTS | 2026-12-22 | until 6.0 | until 2028-12-22 |
+| 4.x | 2026-12-01 | — | until 2027-12-01 |
 | 3.x | 2026-12-01 | — | until 2027-06-01 |
 
 What the rows promise, and how to report a vulnerability: the [support policy](https://github.com/EugeneErg/.github/blob/main/SUPPORT.md) and the [security policy](https://github.com/EugeneErg/.github/blob/main/SECURITY.md).

@@ -250,6 +250,17 @@ final class MarkupTest extends TestCase
     }
 
     #[Test]
+    public function aMessageThatBecameMalformedKeepsWhatIsStored(): void
+    {
+        $memory = new InMemoryTranslator(['xml' => new MarkupJsonFormatter()], self::DICTIONARY);
+        $memory->translator->addFile('xml', 'm', self::json(['a' => 'Hi', 'b' => '<b>Hi</b>']), 'en');
+
+        $memory->translator->addFile('xml', 'm', self::json(['a' => 'Hi & bye', 'b' => 'Bye']), 'en');
+
+        $this->assertSame(self::json(['a' => 'Hi', 'b' => 'Bye']), $memory->translator->getFile('xml', 'm', 'en'));
+    }
+
+    #[Test]
     public function aFormatWithoutMarkupSendsTagsAsText(): void
     {
         $memory = new InMemoryTranslator(['json' => new IcuJsonFormatter()], self::DICTIONARY);

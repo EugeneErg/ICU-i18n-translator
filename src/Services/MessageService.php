@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\IcuI18nTranslator\Services;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewGroup;
+use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
@@ -11,6 +13,9 @@ use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
+use EugeneErg\IcuI18nTranslator\Translation\MissingVariant;
+use EugeneErg\IcuI18nTranslator\Translation\SourceVariant;
+use EugeneErg\IcuI18nTranslator\Translation\StoredTranslations;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
 use EugeneErg\IcuI18nTranslator\Translation\VariantTranslator;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Cases;
@@ -61,11 +66,11 @@ final readonly class MessageService
         $slot = $this->icu->format($toLocale, (string) $this->localeVariator->forLocale($cases->variator, $toLocale), $values);
         $key = SlotKey::base($slot);
         $variant = $cases->types[$key];
-        $group = $this->readGroups->findByPattern(originalPattern: (string) $types, context: $context, locale: $fromLocale);
+        $group = $this->group($types, $fromLocale, $context);
 
         if ($group === null && $fromLocale === null) {
             // an unknown message in an unknown language: maybe the text is a stored translation
-            $known = $this->readTranslates->find(pattern: (string) $variant);
+            $known = $this->readTranslates->findByPattern((string) $variant);
 
             if ($known === null) {
                 return $this->translateDetected($types, $cases, $key, $variant, $values, $toLocale, $context);
@@ -74,23 +79,59 @@ final readonly class MessageService
             $fromLocale = $known->locale;
         }
 
-        $group ??= $this->writeGroups->create(
-            originalPattern: (string) $types,
-            pattern: (string) $cases->variator,
-            context: $context,
-            locale: $fromLocale,
-        );
-        $translate = $this->memory->findSlot($group->id, $slot, $toLocale);
+        $group ??= $this->create($types, $cases, $fromLocale, $context);
+        $stored = $this->memory->open([$group], [$toLocale]);
 
-        if ($translate === null) {
-            // the whole message first, the needed variant alone if no provider of messages could
-            $this->messageChain->translate([$group], $toLocale);
-            $translate = $this->memory->findSlot($group->id, $slot, $toLocale)
-                ?? (SlotKey::isDerived($slot) ? $this->memory->slot($group, $slot, $variant, $toLocale) : null)
-                ?? $this->memory->variant($group, $key, $variant, $toLocale);
+        if ($stored->find($group, $slot, $toLocale) === null) {
+            $this->translate($stored, $group, $slot, $variant, $toLocale);
         }
 
-        return $this->icu->format($toLocale, $translate->pattern, $values);
+        return $this->icu->format($toLocale, $stored->find($group, $slot, $toLocale)->pattern ?? (string) $variant, $values);
+    }
+
+    /**
+     * @throws TranslatorExceptionInterface
+     */
+    private function translate(StoredTranslations $stored, Group $group, string $slot, Types $variant, string $locale): void
+    {
+        $key = SlotKey::base($slot);
+
+        if ($group->locale === $locale) {
+            $stored->source($group, $key, $variant);
+            $stored->flush();
+
+            return;
+        }
+
+        // the whole message first, the needed variant alone if no provider of messages could
+        $this->messageChain->translate($stored, [new MissingVariant($group, $key, $variant)], $locale);
+
+        // a plural form that the message has not, then the variant it comes from
+        foreach ($slot === $key ? [$key] : [$slot, $key] as $missing) {
+            if ($stored->find($group, $slot, $locale) === null) {
+                $failures = $this->memory->translateMissing($stored, [new MissingVariant($group, $missing, $variant)], $locale);
+
+                if ($failures !== []) {
+                    throw $failures[$group->id->value];
+                }
+            }
+        }
+    }
+
+    private function group(Types $types, string|null $locale, string|null $context): Group|null
+    {
+        foreach ($this->readGroups->findByPatterns([(string) $types], $locale) as $group) {
+            if ($group->context === $context) {
+                return $group;
+            }
+        }
+
+        return null;
+    }
+
+    private function create(Types $types, Cases $cases, string $locale, string|null $context): Group
+    {
+        return $this->writeGroups->createMany([new NewGroup((string) $types, (string) $cases->variator, $locale, $context)])[0];
     }
 
     /**
@@ -107,17 +148,24 @@ final readonly class MessageService
         string $toLocale,
         string|null $context,
     ): string {
-        [$fromLocale, $translated] = $this->variantTranslator->translateWithDetect($variant, $toLocale, $context);
-        $group = $this->readGroups->findByPattern(originalPattern: (string) $types, context: $context, locale: $fromLocale)
-            ?? $this->writeGroups->create(
-                originalPattern: (string) $types,
-                pattern: (string) $cases->variator,
-                context: $context,
-                locale: $fromLocale,
-            );
-        $source = $this->memory->source($group, $key, $variant);
-        $translate = $fromLocale === $toLocale ? $source : $this->memory->link($group, $key, $translated, $toLocale, $source);
+        $result = $this->variantTranslator->translate([new SourceVariant($variant, $context)], null, $toLocale);
 
-        return $this->icu->format($toLocale, $translate->pattern, $values);
+        if ($result->failures !== []) {
+            throw $result->failures[0];
+        }
+
+        $fromLocale = (string) $result->locales[0];
+        $group = $this->group($types, $fromLocale, $context) ?? $this->create($types, $cases, $fromLocale, $context);
+        $stored = $this->memory->open([$group], [$toLocale]);
+
+        if ($fromLocale === $toLocale) {
+            $stored->source($group, $key, $variant);
+        } else {
+            $stored->writeMachine($group, $key, $result->types[0], $toLocale, $variant);
+        }
+
+        $stored->flush();
+
+        return $this->icu->format($toLocale, $stored->find($group, $key, $toLocale)->pattern ?? (string) $variant, $values);
     }
 }

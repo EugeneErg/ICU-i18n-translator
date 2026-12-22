@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\IcuI18nTranslator\Testing;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewPath;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
-use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 
 use function array_slice;
+use function in_array;
 
 final readonly class InMemoryPathRepository implements ReadPathRepositoryInterface, WritePathRepositoryInterface
 {
@@ -34,36 +35,34 @@ final readonly class InMemoryPathRepository implements ReadPathRepositoryInterfa
         return array_slice(array_values(array_filter($this->store->paths, static fn (Path $path): bool => $path->parentId === null)), $offset, $limit);
     }
 
-    public function listByParentId(PathId $parentId): array
+    public function listByParentIds(array $parentIds): array
     {
-        return array_values(array_filter($this->store->paths, static fn (Path $path): bool => $path->parentId?->value === $parentId->value));
+        $ids = array_map(static fn (PathId $id): string => $id->value, $parentIds);
+
+        return array_values(array_filter(
+            $this->store->paths,
+            static fn (Path $path): bool => $path->parentId !== null && in_array($path->parentId->value, $ids, true),
+        ));
     }
 
-    public function findChild(string $value, PathId $parentId): Path|null
-    {
-        foreach ($this->listByParentId($parentId) as $path) {
-            if ($path->value === $value) {
-                return $path;
-            }
-        }
-
-        return null;
-    }
-
-    public function findById(PathId $id): Path|null
+    public function find(PathId $id): Path|null
     {
         return $this->store->paths[$id->value] ?? null;
     }
 
-    public function create(string $value, PathId|null $parentId = null, GroupId|null $groupId = null, string|null $note = null): Path
+    public function createMany(array $paths): array
     {
-        $path = new Path(new PathId($this->store->nextId()), $value, $parentId, $groupId, $note);
+        return array_map(function (NewPath $new): Path {
+            $path = new Path(new PathId($this->store->nextId()), $new->value, $new->parentId, $new->groupId, $new->note);
 
-        return $this->store->paths[$path->id->value] = $path;
+            return $this->store->paths[$path->id->value] = $path;
+        }, $paths);
     }
 
-    public function delete(PathId $id): void
+    public function deleteMany(array $ids): void
     {
-        unset($this->store->paths[$id->value]);
+        foreach ($ids as $id) {
+            unset($this->store->paths[$id->value]);
+        }
     }
 }

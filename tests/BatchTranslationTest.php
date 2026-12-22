@@ -4,15 +4,14 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceText;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
+use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Support\BatchDictionaryTranslator;
 use Tests\Support\TranslatorFactory;
-
-use function array_slice;
 
 use const JSON_UNESCAPED_UNICODE;
 
@@ -44,13 +43,12 @@ final class BatchTranslationTest extends TestCase
             $this->json(['a' => 'Привет', 'b' => ['c' => 'Привет', 'd' => 'Пока'], 'p' => '{count, plural, one {# пост} other {# постов}}']),
             $file,
         );
-        $this->assertSame([['Hello', 'Bye', '{0} post', '{0} posts', '2 posts', '5 posts']], $batch->batches, 'one request, each text once, the Russian few and many forms with a number of theirs');
-        $this->assertSame([], $batch->singles);
+        $this->assertSame([['Hello', 'Bye', '{0} post', '{0} posts', '2 posts', '5 posts']], $batch->texts(), 'one request, each text once, the Russian few and many forms with a number of theirs');
         $this->assertSame([], $factory->machine->requests);
     }
 
     #[Test]
-    public function providersWithoutBatchesGetTextsOneByOneButOnlyOnce(): void
+    public function theSameTextIsAskedOnlyOnce(): void
     {
         $factory = new TranslatorFactory(self::DICTIONARY);
         $factory->translator->addFile('json', 'm', $this->json(self::FILE), 'en');
@@ -61,24 +59,26 @@ final class BatchTranslationTest extends TestCase
     }
 
     #[Test]
-    public function contextsAreTranslatedSeparately(): void
+    public function aTextIsTranslatedOnceInEachContext(): void
     {
         $batch = new BatchDictionaryTranslator(self::DICTIONARY);
         $factory = new TranslatorFactory([], new InMemoryStore(), [$batch]);
-        $factory->translator->addFile('json', 'm', $this->json(['a' => 'Hello', 'b' => 'Bye']), 'en', 'greetings');
+        $factory->translator->addFile('json', 'm', $this->json(['a' => 'Hello', 'b' => 'Hello', 'c' => 'Hello']), 'en', contexts: ['b' => 'menu']);
+
         $factory->translator->getFile('json', 'm', 'ru');
-        $factory->translator->addFile('json', 'n', $this->json(['a' => 'Hello', 'b' => 'Bye']), 'en', 'menu');
 
-        $factory->translator->getFile('json', 'n', 'ru');
-
-        $this->assertSame([['Hello', 'Bye'], ['Hello', 'Bye']], $batch->batches);
+        $this->assertCount(1, $batch->requests, 'one request, whatever contexts there are');
+        $this->assertEquals([
+            new SourceText(['Hello'], keys: ['a', 'c']),
+            new SourceText(['Hello'], 'menu', keys: ['b']),
+        ], $batch->requests[0]->texts);
     }
 
     #[Test]
     public function aSpoiledTextGoesToTheNextProvider(): void
     {
         $batch = new BatchDictionaryTranslator(self::DICTIONARY, static function (array $result): array {
-            $result[2] = ['broken']; // lost the {0} of "{0} post"
+            $result[2] = new Translated(['broken']); // lost the {0} of "{0} post"
 
             return $result;
         });
@@ -92,14 +92,14 @@ final class BatchTranslationTest extends TestCase
     }
 
     #[Test]
-    public function aWrongNumberOfTranslationsGoesToTheNextProvider(): void
+    public function aTextMissingInTheResultGoesToTheNextProvider(): void
     {
-        $batch = new BatchDictionaryTranslator(self::DICTIONARY, static fn (array $result): array => array_slice($result, 1));
+        $batch = new BatchDictionaryTranslator(self::DICTIONARY, static fn (array $result): array => [1 => $result[1]]);
         $factory = new TranslatorFactory(self::DICTIONARY, new InMemoryStore(), [$batch]);
         $factory->translator->addFile('json', 'm', $this->json(['a' => 'Hello', 'b' => 'Bye']), 'en');
 
         $this->assertSame($this->json(['a' => 'Привет', 'b' => 'Пока']), $factory->translator->getFile('json', 'm', 'ru'));
-        $this->assertSame(['Hello', 'Bye'], $factory->machine->requests);
+        $this->assertSame(['Hello'], $factory->machine->requests);
     }
 
     #[Test]
@@ -113,17 +113,6 @@ final class BatchTranslationTest extends TestCase
     }
 
     #[Test]
-    public function aSingleMessageUsesASingleRequest(): void
-    {
-        $batch = new BatchDictionaryTranslator(self::DICTIONARY, static fn (array $result): array => [...$result, [new Variable(0)]]);
-        $factory = new TranslatorFactory([], new InMemoryStore(), [$batch]);
-
-        $this->assertSame('Привет', $factory->translator->translateText('Hello', 'ru', 'en'));
-        $this->assertSame(['Hello'], $batch->singles);
-        $this->assertSame([], $batch->batches);
-    }
-
-    #[Test]
     public function storedTranslationsAreNotRequestedAgain(): void
     {
         $batch = new BatchDictionaryTranslator(self::DICTIONARY);
@@ -134,9 +123,7 @@ final class BatchTranslationTest extends TestCase
         $factory->translator->getFile('json', 'm', 'ru');
         $factory->translator->getFile('json', 'm', 'ru');
 
-        // "Hello" was already translated; only "Bye" is missing, a single text needs no batch
-        $this->assertSame([], $batch->batches);
-        $this->assertSame(['Hello', 'Bye'], $batch->singles);
+        $this->assertSame([['Hello'], ['Bye']], $batch->texts());
     }
 
     /**

@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\IcuI18nTranslator\Testing;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\NewGroup;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 
 use function array_slice;
+use function in_array;
 
 final readonly class InMemoryGroupRepository implements ReadGroupRepositoryInterface, WriteGroupRepositoryInterface
 {
@@ -17,20 +19,17 @@ final readonly class InMemoryGroupRepository implements ReadGroupRepositoryInter
     {
     }
 
-    public function findByPattern(string $originalPattern, string|null $context, string|null $locale = null): Group|null
+    public function findMany(array $ids): array
     {
-        foreach ($this->store->groups as $group) {
-            if ($group->originalPattern === $originalPattern && $group->context === $context && ($locale === null || $group->locale === $locale)) {
-                return $group;
-            }
-        }
-
-        return null;
+        return array_values(array_filter(array_map(fn (GroupId $id): Group|null => $this->store->groups[$id->value] ?? null, $ids)));
     }
 
-    public function find(GroupId $id): Group|null
+    public function findByPatterns(array $originalPatterns, string|null $locale = null): array
     {
-        return $this->store->groups[$id->value] ?? null;
+        return array_values(array_filter(
+            $this->store->groups,
+            static fn (Group $group): bool => in_array($group->originalPattern, $originalPatterns, true) && ($locale === null || $group->locale === $locale),
+        ));
     }
 
     public function list(int $offset, int $limit): array
@@ -38,11 +37,13 @@ final readonly class InMemoryGroupRepository implements ReadGroupRepositoryInter
         return array_slice(array_values($this->store->groups), $offset, $limit);
     }
 
-    public function create(string $originalPattern, string $pattern, string|null $context, string $locale): Group
+    public function createMany(array $groups): array
     {
-        $group = new Group(new GroupId($this->store->nextId()), $originalPattern, $pattern, $locale, $context);
+        return array_map(function (NewGroup $new): Group {
+            $group = new Group(new GroupId($this->store->nextId()), $new->originalPattern, $new->pattern, $new->locale, $new->context);
 
-        return $this->store->groups[$group->id->value] = $group;
+            return $this->store->groups[$group->id->value] = $group;
+        }, $groups);
     }
 
     public function delete(GroupId $id): void

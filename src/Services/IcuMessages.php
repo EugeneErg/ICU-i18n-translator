@@ -13,7 +13,6 @@ use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterf
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Variable;
-use EugeneErg\ICUMessageFormatParser\Exceptions\ExceptionInterface as ParserException;
 use EugeneErg\ICUMessageFormatParser\Parser;
 use MessageFormatter;
 use Throwable;
@@ -36,7 +35,8 @@ final readonly class IcuMessages
     {
         try {
             return $this->parser->parse($pattern);
-        } catch (ParserException $exception) {
+        } catch (Throwable $exception) {
+            // not only the parser's own: a number skeleton that is not one fails in PHP's exceptions
             throw new IncorrectTransferPatternException($exception->getMessage(), 0, $exception);
         }
     }

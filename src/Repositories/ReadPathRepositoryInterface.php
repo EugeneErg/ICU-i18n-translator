@@ -12,16 +12,18 @@ interface ReadPathRepositoryInterface
     public function findRoot(string $value): Path|null;
 
     /**
-     * @return Path[]
+     * @return list<Path>
      */
     public function listRoot(int $offset, int $limit): array;
 
     /**
-     * @return Path[]
+     * The children of the paths, those of one parent in the order they were created: it is the order of the file.
+     *
+     * @param list<PathId> $parentIds any number of them: split a query too long for the storage
+     *
+     * @return list<Path>
      */
-    public function listByParentId(PathId $parentId): array;
+    public function listByParentIds(array $parentIds): array;
 
-    public function findChild(string $value, PathId $parentId): Path|null;
-
-    public function findById(PathId $id): Path|null;
+    public function find(PathId $id): Path|null;
 }

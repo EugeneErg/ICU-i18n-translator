@@ -18,6 +18,7 @@ use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslateRepository;
 use EugeneErg\IcuI18nTranslator\Translator;
 use EugeneErg\ICUMessageFormatParser\Parser;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Support\CallbackTranslator;
@@ -164,6 +165,16 @@ final class RobustnessTest extends TestCase
         $this->expectException(IncorrectTransferPatternException::class);
 
         (new TranslatorFactory([]))->translator->translateMessage('{d, date}', ['d' => 'not a date'], 'en', 'en');
+    }
+
+    #[Test]
+    #[TestWith(['{n, number, ::bogus/x}'])]
+    #[TestWith(['{n, number, ::currency/ZZZZ}'])]
+    public function aFormatIcuDoesNotKnowIsATranslatorException(string $message): void
+    {
+        $this->expectException(IncorrectTransferPatternException::class);
+
+        (new TranslatorFactory([]))->translator->translateMessage($message, ['n' => 1], 'en', 'en');
     }
 
     #[Test]
