@@ -13,6 +13,8 @@ use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterf
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 
+use function count;
+
 /**
  * The translations of some messages in some languages: read from the storage at once, changed in memory, and written
  * back at once with flush(). However many messages there are, that is a few calls of the repositories.
@@ -169,6 +171,33 @@ final class StoredTranslations
         $this->links->createMany($links);
         $this->changed = [];
         $this->replaced = [];
+    }
+
+    /**
+     * Removes what machines translated of the messages into $locale.
+     *
+     * @param list<Group> $groups
+     *
+     * @return int how many texts
+     */
+    public function deleteMachine(array $groups, string $locale): int
+    {
+        $links = [];
+
+        foreach ($groups as $group) {
+            foreach ($group->locale === $locale ? [] : $this->of($group, $locale) as $slot => $text) {
+                if ($text->machine && $text->link !== null) {
+                    $links[$group->id->value . "\0" . $slot] = $text->link;
+                    unset($this->texts[$group->id->value][$locale][$slot]);
+                }
+            }
+        }
+
+        if ($links !== []) {
+            $this->links->deleteMany(array_values($links));
+        }
+
+        return count($links);
     }
 
     private function set(Group $group, string $key, string $locale, StoredText $text): void
