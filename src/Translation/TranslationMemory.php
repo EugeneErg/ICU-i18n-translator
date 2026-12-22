@@ -56,6 +56,15 @@ final readonly class TranslationMemory
     }
 
     /**
+     * Whether a variant that could not be translated as the form of another one is to be translated itself. A form the
+     * message has not is not: empty, it uses the translation of its variant.
+     */
+    private static function fitsAsItIs(MissingVariant $item): bool
+    {
+        return $item->like !== null && !SlotKey::isDerived($item->slot);
+    }
+
+    /**
      * @param list<Group> $groups
      * @param list<string> $locales
      */
@@ -70,7 +79,8 @@ final readonly class TranslationMemory
      *
      * A plural form that the message has not goes written with a number of the form (see SampledVariant). When it
      * cannot be written so, or the translation lost the number, the slot stays empty: it keeps the translation of the
-     * variant it comes from.
+     * variant it comes from. A variant for one number of a form that has more in $locale goes as that form of the
+     * variant with the number; when that fails, as it is.
      *
      * @param list<MissingVariant> $items
      * @param Markup|null $markup the markup of the texts, when they are XML
@@ -82,6 +92,7 @@ final readonly class TranslationMemory
     public function translateMissing(StoredTranslations $stored, array $items, string $locale, Markup|null $markup = null): array
     {
         $requests = [];
+        $again = [];
 
         foreach ($items as $item) {
             $group = $item->group;
@@ -90,7 +101,8 @@ final readonly class TranslationMemory
                 continue;
             }
 
-            $sampled = SlotKey::isDerived($item->slot) ? SampledVariant::of($item->variant, $item->slot, $locale, $this->pluralRules) : null;
+            ['slot' => $form, 'variant' => $variant] = $item->like ?? ['slot' => $item->slot, 'variant' => $item->variant];
+            $sampled = SlotKey::isDerived($form) ? SampledVariant::of($variant, $form, $locale, $this->pluralRules) : null;
 
             if ($sampled === null && SlotKey::isDerived($item->slot)) {
                 continue;
@@ -111,7 +123,9 @@ final readonly class TranslationMemory
             foreach ($texts as $index => $text) {
                 foreach ($text['items'] as ['item' => $item, 'sampled' => $sampled]) {
                     if (!isset($translated->types[$index])) {
-                        if ($sampled === null) {
+                        if (self::fitsAsItIs($item)) {
+                            $again[] = $item->asItIs();
+                        } elseif ($sampled === null) {
                             $failures[$item->group->id->value] = $translated->failures[$index];
                         }
 
@@ -122,6 +136,8 @@ final readonly class TranslationMemory
 
                     if ($types !== null) {
                         $stored->writeMachine($item->group, $item->slot, $types, $locale, $item->variant);
+                    } elseif (self::fitsAsItIs($item)) {
+                        $again[] = $item->asItIs();
                     }
                 }
             }
@@ -129,6 +145,6 @@ final readonly class TranslationMemory
             $stored->flush();
         }
 
-        return $failures;
+        return $again === [] ? $failures : $failures + $this->translateMissing($stored, $again, $locale, $markup);
     }
 }

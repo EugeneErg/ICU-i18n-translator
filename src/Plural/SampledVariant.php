@@ -89,6 +89,20 @@ final readonly class SampledVariant
     }
 
     /**
+     * Whether the text shows the number of the plural over $variable as a plain number.
+     */
+    public static function showsNumber(Types $variant, string $variable): bool
+    {
+        foreach ($variant->types as $piece) {
+            if (self::shows($piece, $variable)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * A piece that shows the number of the plural over $variable: `#` and `{count}` as a plain number, or `#` under
      * an offset (a plural with `other {#}` alone).
      */
