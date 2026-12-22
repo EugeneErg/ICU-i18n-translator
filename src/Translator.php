@@ -324,6 +324,19 @@ readonly class Translator
         $this->catalog->deleteTranslate($translateId);
     }
 
+    /**
+     * The keys of a file (joined with dots) whose text in $locale a provider made, a form of it included, and no
+     * person has approved: what to review.
+     *
+     * @return list<string> in the order of the file
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function getMachineKeys(string $name, string $locale): array
+    {
+        return $this->files->machineKeys($name, $this->locales->normalize($locale));
+    }
+
     public function findFile(string $fileName): Path|null
     {
         return $this->files->findFile($fileName);

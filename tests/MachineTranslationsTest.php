@@ -45,6 +45,20 @@ final class MachineTranslationsTest extends TestCase
     }
 
     #[Test]
+    public function theKeysOfAFileAPersonHasToReview(): void
+    {
+        $factory = new TranslatorFactory(['One' => 'Один', 'Two' => 'Два']);
+        $factory->translator->addFile('json', 'm', '{"a":{"b":"One"},"c":"Two","d":"Three"}', 'en');
+        $this->assertSame([], $factory->translator->getMachineKeys('m', 'ru'));
+
+        $factory->translator->getFile('json', 'm', 'ru');
+        $factory->translator->importTranslations('json', 'm', '{"d":"Три"}', 'ru');
+
+        $this->assertSame(['a.b', 'c'], $factory->translator->getMachineKeys('m', 'RU'));
+        $this->assertSame([], $factory->translator->getMachineKeys('m', 'en'));
+    }
+
+    #[Test]
     public function importedTranslationsAreManual(): void
     {
         $store = new InMemoryStore();
