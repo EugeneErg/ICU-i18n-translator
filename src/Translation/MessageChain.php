@@ -6,6 +6,7 @@ namespace EugeneErg\IcuI18nTranslator\Translation;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
+use EugeneErg\IcuI18nTranslator\Glossary;
 use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
@@ -20,7 +21,7 @@ use function is_string;
  * Asks the providers of whole messages, in order, for the messages that miss
  * variants in a language. An answer is stored only when it fits the message (the
  * same arguments and selectors, the plural forms of the language, the markup of
- * every variant when the text is XML); what no provider translated is left to the
+ * every variant when the text is XML, the names of the glossary); what no provider translated is left to the
  * variant path.
  *
  * @internal
@@ -35,6 +36,8 @@ final readonly class MessageChain
         private TranslatedMessageMapper $mapper,
         private IcuMessages $icu,
         private MarkedText $marked = new MarkedText(),
+        private Glossary $glossary = new Glossary(),
+        private Words $words = new Words(),
     ) {
     }
 
@@ -97,11 +100,14 @@ final readonly class MessageChain
             $messages = [];
 
             foreach ($items as $id => ['item' => $item]) {
+                $words = $this->words->ofAll($this->icu->cases($this->icu->parse($item->group->originalPattern))->types, $markup);
                 $messages[$id] = new SourceMessage(
                     $item->group->originalPattern,
                     $item->group->context,
                     $item->notes === [] ? null : implode("\n", $item->notes),
                     $item->keys,
+                    $this->glossary->termsIn($words, $toLocale),
+                    $this->glossary->namesIn($words),
                 );
             }
 
@@ -139,13 +145,17 @@ final readonly class MessageChain
             return false;
         }
 
-        if ($markup !== null) {
-            $variants = $this->icu->cases($original)->types;
+        $variants = $this->icu->cases($original)->types;
 
-            foreach ($slots as $slot => $types) {
-                if ($this->marked->difference($variants[SlotKey::base((string) $slot)], $types, $markup) !== null) {
-                    return false;
-                }
+        foreach ($slots as $slot => $types) {
+            $variant = $variants[SlotKey::base((string) $slot)];
+
+            if ($markup !== null && $this->marked->difference($variant, $types, $markup) !== null) {
+                return false;
+            }
+
+            if (array_diff($this->glossary->namesIn($this->words->of($variant, $markup)), $this->glossary->namesIn($this->words->of($types, $markup))) !== []) {
+                return false;
             }
         }
 

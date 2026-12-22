@@ -56,6 +56,7 @@ readonly class Translator
      * @param array<MessageTranslatorInterface|TranslatorInterface> $translators providers, tried in order;
      *                                                                           messages go to MessageTranslatorInterface first
      * @param FormatterInterface[] $formatters file formats by name
+     * @param Glossary $glossary names that stay as they are, and terms with a translation of their own
      */
     public function __construct(
         ReadGroupRepositoryInterface $readGroupRepository,
@@ -69,12 +70,14 @@ readonly class Translator
         array $translators,
         array $formatters,
         LocaleVariator $localeVariator = new LocaleVariator(),
+        Glossary $glossary = new Glossary(),
     ) {
         $this->locales = new LocaleNormalizer();
         $icu = new IcuMessages($parser);
         $variantTranslator = new VariantTranslator(
             new ProviderChain(array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof TranslatorInterface))),
             $icu,
+            glossary: $glossary,
         );
         $memory = new TranslationMemory($readTranslateRepository, $writeTranslateRepository, $writeGroupTranslateRepository, $variantTranslator);
         $mapper = new TranslatedMessageMapper($parser, $localeVariator);
@@ -82,6 +85,7 @@ readonly class Translator
             array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof MessageTranslatorInterface)),
             $mapper,
             $icu,
+            glossary: $glossary,
         );
 
         $this->messages = new MessageService(
@@ -317,6 +321,22 @@ readonly class Translator
     public function deleteMachineTranslations(GroupId|null $groupId, string $locale): int
     {
         return $this->catalog->deleteMachineTranslations($groupId, $this->locales->normalize($locale));
+    }
+
+    /**
+     * Removes machine translations of a file into $locale: of the messages that have one of $words in their text, in
+     * any case, or of all without $words. After a change of the glossary, say: the removed ones are translated again
+     * when requested, those of people stay.
+     *
+     * @param list<string> $words
+     *
+     * @return int number of removed translations
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function deleteMachineTranslationsOfFile(string $name, string $locale, array $words = []): int
+    {
+        return $this->files->deleteMachineTranslations($name, $this->locales->normalize($locale), $words);
     }
 
     public function deleteTranslate(TranslateId $translateId): void

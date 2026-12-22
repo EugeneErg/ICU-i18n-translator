@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator\Testing;
 
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
+use EugeneErg\IcuI18nTranslator\Glossary;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Translator;
@@ -36,6 +37,7 @@ final readonly class InMemoryTranslator
         array $providers = [],
         public InMemoryStore $store = new InMemoryStore(),
         LocaleVariator $localeVariator = new LocaleVariator(),
+        Glossary $glossary = new Glossary(),
     ) {
         $this->machine = new DictionaryTranslator($dictionary);
         $groups = new InMemoryGroupRepository($this->store);
@@ -54,6 +56,7 @@ final readonly class InMemoryTranslator
             translators: [...$providers, $this->machine],
             formatters: $formatters,
             localeVariator: $localeVariator,
+            glossary: $glossary,
         );
     }
 }

@@ -10,6 +10,7 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\Exceptions\MalformedMarkupException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslationFailedException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
+use EugeneErg\IcuI18nTranslator\Glossary;
 use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
 use EugeneErg\IcuI18nTranslator\Markup\MarkupCode;
@@ -29,7 +30,7 @@ use function is_string;
  *
  * In a text with markup every tag and code is a placeholder too: providers see the
  * words only, and a translation is taken when each piece of markup comes back once
- * and the elements still nest.
+ * and the elements still nest. So is every name of the glossary, for no provider to change it.
  *
  * @internal
  */
@@ -39,6 +40,7 @@ final readonly class VariantTranslator
         private ProviderChain $providers,
         private IcuMessages $icu,
         private MarkedText $marked = new MarkedText(),
+        private Glossary $glossary = new Glossary(),
     ) {
     }
 
@@ -100,7 +102,7 @@ final readonly class VariantTranslator
 
         foreach ($variants as $index => $variant) {
             [$pattern, $pieces[$index]] = $this->split($variant->types, $markup);
-            $texts[$index] = new SourceText($pattern, $variant->context, $variant->note, $variant->keys);
+            $texts[$index] = new SourceText($pattern, $variant->context, $variant->note, $variant->keys, $this->terms($pattern, $toLocale));
         }
 
         $result = $this->providers->translate(
@@ -123,7 +125,7 @@ final readonly class VariantTranslator
     }
 
     /**
-     * @return array{list<string|Variable>, array<int, ICUTypeInterface|MarkupCode>}
+     * @return array{list<string|Variable>, list<ICUTypeInterface|MarkupCode>}
      *
      * @throws TranslatorExceptionInterface
      */
@@ -141,21 +143,46 @@ final readonly class VariantTranslator
                 continue;
             }
 
-            if ($text !== '') {
-                $pattern[] = $text;
-                $text = '';
-            }
-
-            $index = count($pieces);
-            $pieces[$index] = $segment;
-            $pattern[] = new Variable($index);
+            $this->words($text, $markup, $pattern, $pieces);
+            $text = '';
+            $pattern[] = new Variable(count($pieces));
+            $pieces[] = $segment;
         }
 
-        if ($text !== '') {
-            $pattern[] = $text;
-        }
+        $this->words($text, $markup, $pattern, $pieces);
 
         return [$pattern, $pieces];
+    }
+
+    /**
+     * Adds a text to the pattern, the names of the glossary in it as placeholders.
+     *
+     * @param list<string|Variable> $pattern
+     * @param list<ICUTypeInterface|MarkupCode> $pieces
+     */
+    private function words(string $text, Markup|null $markup, array &$pattern, array &$pieces): void
+    {
+        foreach ($this->glossary->split($text) as $index => $part) {
+            if ($index % 2 === 1) {
+                $pattern[] = new Variable(count($pieces));
+                $pieces[] = new Pattern($markup === null ? $part : MarkedText::escape($part));
+            } elseif ($part !== '') {
+                $pattern[] = $part;
+            }
+        }
+    }
+
+    /**
+     * @param list<string|Variable> $pattern
+     *
+     * @return array<array-key, string>
+     */
+    private function terms(array $pattern, string $locale): array
+    {
+        return $this->glossary->termsIn(
+            implode('', array_map(static fn (string|Variable $part): string => $part instanceof Variable ? "\n" : $part, $pattern)),
+            $locale,
+        );
     }
 
     /**

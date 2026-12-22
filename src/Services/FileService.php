@@ -26,6 +26,7 @@ use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnsupportedLanguagesException;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
+use EugeneErg\IcuI18nTranslator\Glossary;
 use EugeneErg\IcuI18nTranslator\ImportMode;
 use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
@@ -45,6 +46,7 @@ use EugeneErg\IcuI18nTranslator\Translation\MissingVariant;
 use EugeneErg\IcuI18nTranslator\Translation\StoredTranslations;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
+use EugeneErg\IcuI18nTranslator\Translation\Words;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
 use EugeneErg\ICUMessageFormatParser\Assembler\TreeCasesAssembler;
@@ -87,6 +89,7 @@ final readonly class FileService
         private MarkedText $marked = new MarkedText(),
         private FileWriter $writer = new FileWriter(),
         private WiderForms $widerForms = new WiderForms(),
+        private Words $words = new Words(),
     ) {
     }
 
@@ -382,6 +385,22 @@ final readonly class FileService
         }
 
         return $result;
+    }
+
+    /**
+     * @param list<string> $words only of the messages that have one of them; of all when empty
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    public function deleteMachineTranslations(string $name, string $locale, array $words): int
+    {
+        $messages = self::messages($this->trees->file($name));
+
+        if ($words !== []) {
+            $messages = array_values(array_filter($messages, fn (Group $group): bool => $this->mentions($group, $words)));
+        }
+
+        return $this->memory->open($messages, [$locale])->deleteMachine($messages, $locale);
     }
 
     /**
@@ -698,6 +717,24 @@ final readonly class FileService
         }
 
         return $result;
+    }
+
+    /**
+     * @param list<string> $words
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    private function mentions(Group $group, array $words): bool
+    {
+        $text = $this->words->ofAll($this->icu->cases($this->icu->parse($group->originalPattern))->types);
+
+        foreach ($words as $word) {
+            if (Glossary::mentions($text, $word)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

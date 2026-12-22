@@ -68,6 +68,7 @@ it in your repository and your CI rather than in a hosted service.
 | Machine pre-translation | ✅ any provider, in order | ✅ | ✅ | ✅ one provider |
 | What a machine provider gets of an ICU plural | each variant, arguments as placeholders | depends on the service | depends on the setup | the raw message, often broken |
 | Translation memory | ✅ in your database | ✅ | ✅ | ❌ |
+| Glossary | ✅ names guaranteed with any provider, terms as far as it takes them | ✅ | ✅ | the service's own |
 | Your files updated where they are | ✅ comments, order, states kept | through their repository integration | commits to your repository | usually rewritten |
 | An editor for translators, roles, discussion | ❌ Poedit or any editor, or one of these | ✅ | ✅ | ❌ |
 
@@ -267,7 +268,7 @@ final readonly class DeepLTranslator implements TranslatorInterface
 - `$request->fromLocale` is null when the language is not known (`translateText('Hello', 'de')`): detect it and
   return it in `Translated::$locale`.
 - `SourceText` has what is known of the text: `context`, `note` (what the file explains to translators) and `keys`
-  (its names in the file). Use what your service has a place for.
+  (its names in the file), `terms` (those of your [glossary](#glossary) it has). Use what your service has a place for.
 
 ### 3. Choose file formats
 
@@ -724,6 +725,37 @@ $translator->approveMachineTranslations($group->id, 'ru');          // one messa
 $translator->approveMachineTranslations($group->id, 'ru', '1@plural:count=few');   // one form
 ```
 
+### Glossary
+
+Say once how the words of your project are translated:
+
+```php
+use EugeneErg\IcuI18nTranslator\Glossary;
+
+$translator = new Translator(
+    // …
+    glossary: new Glossary(
+        keep: ['Acme Pay', 'GitHub'],                                            // the same in every language
+        terms: ['checkout' => ['ru' => 'оформление заказа', 'de' => 'Kasse']],   // a translation of their own
+    ),
+);
+```
+
+- **Names** (`keep`) are guaranteed with every provider: a name goes as a placeholder, like an argument, and is put
+  back as it was. A provider of whole messages sees the name; an answer without it is not taken.
+- **Terms** are a request: a provider gets the terms each text has (`SourceText::$terms`, `SourceMessage::$terms`), and
+  only it can write them in the case and the number of the sentence. Language models follow them; a provider with
+  glossaries of its own (DeepL, Google Cloud Advanced, Amazon) takes the one you made in its service; the others do not
+  know terms.
+- Names are found as they are written, terms in any case; both as whole words: "checkouts" is another word. A
+  translation for `pt` is for `pt_BR` too, when that has none of its own.
+- A changed glossary changes nothing that is translated already. Have the messages of a word translated again:
+
+```php
+$translator->deleteMachineTranslationsOfFile('messages', 'ru', ['checkout']);   // those of people stay
+$translator->getFile('json', 'messages', 'ru');
+```
+
 ### Whole messages
 
 A provider that understands ICU — a language model, say — can translate a message whole: every plural
@@ -885,6 +917,7 @@ Translator                          facade, public API
 ├── Markup\MarkedText               XML markup of messages: words and tags, the same tags in a translation
 ├── Translation\ProviderChain       TranslatorInterface[] in order, a failed text goes to the next
 ├── Translation\MessageChain        MessageTranslatorInterface[]: whole messages, checked, before the variants
+├── Glossary                        names no provider changes, terms with a translation of their own
 ├── Plural\LocaleVariator           plural form slots of the target language (PluralRules, SlotKey)
 ├── Services\IcuMessages            parsing/formatting with translator exceptions
 ├── Services\LocaleNormalizer       one spelling per locale
