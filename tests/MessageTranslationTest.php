@@ -34,6 +34,29 @@ final class MessageTranslationTest extends TestCase
     private const DICTIONARY = [' posts' => ' постов', ' post' => ' пост', 'Hello' => 'Привет'];
 
     #[Test]
+    public function aVariantThatLostAnArgumentIsTranslatedAsAText(): void
+    {
+        $message = '{n, plural, one {# winner for {name}} other {# winners for {name}}}';
+        $model = new CallbackMessageTranslator(static fn (SourceMessage $source): string => '{n, plural, one {# победитель, {name}} few {# победителя, {name}} many {Победители выбраны, {name}} other {# победителя}}');
+        $factory = new TranslatorFactory([' winners for ' => ' победителей для '], providers: [$model]);
+        $translate = static fn (int $n): string => $factory->translator->translateMessage($message, ['n' => $n, 'name' => 'Ann'], 'ru', 'en');
+
+        $this->assertSame(['1 победитель, Ann', '2 победителя, Ann', '5 победителей для Ann'], array_map($translate, [1, 2, 5]));
+    }
+
+    #[Test]
+    public function aNumberMayBeLeftOutWhereItIsOne(): void
+    {
+        $model = new CallbackMessageTranslator(static fn (SourceMessage $source): string => '{n, plural, =0 {Keine Datei} one {Eine Datei} other {# Dateien}}');
+        $factory = new TranslatorFactory([], providers: [$model]);
+        $message = '{n, plural, =0 {# files} one {# file} other {# files}}';
+
+        $this->assertSame('Eine Datei', $factory->translator->translateMessage($message, ['n' => 1], 'de', 'en'));
+        $this->assertSame('Keine Datei', $factory->translator->translateMessage($message, ['n' => 0], 'de', 'en'));
+        $this->assertSame([], $factory->machine->requests);
+    }
+
+    #[Test]
     public function fileGetsEveryFormOfTheLanguage(): void
     {
         $store = new InMemoryStore();

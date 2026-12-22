@@ -787,7 +787,8 @@ final class LlmTranslator implements MessageTranslatorInterface
 
 `getFile()`, `updateFile()` and `translateMessage()` ask these providers first, for the messages that miss
 variants in the language. Every answer is checked like an imported translation: the same arguments, the same
-selectors, plural forms of the target language. An answer that fails the check, is left out or comes from a
+selectors, plural forms of the target language. A variant that lost an argument of its own (a `{name}`, or the number
+where the form has several) is translated by itself, when there is a provider of texts. An answer that fails the check, is left out or comes from a
 provider that throws goes to the next provider of messages, and in the end to the `TranslatorInterface`
 providers variant by variant. Answers are stored as machine translations; manual translations of the message
 stay. `translateText()` does not use them: plain text has no forms to agree.
