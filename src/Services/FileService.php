@@ -414,7 +414,7 @@ final readonly class FileService
 
     public function createEmptyFile(string $fileName): PathId
     {
-        return $this->writePaths->createMany([new NewPath($fileName)])[0]->id;
+        return $this->trees->root($fileName)->id;
     }
 
     public function addFilePath(PathId $parentId, string $value): PathId

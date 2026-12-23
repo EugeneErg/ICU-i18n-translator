@@ -12,7 +12,6 @@ use EugeneErg\IcuI18nTranslator\Plural\PluralRules;
 use EugeneErg\IcuI18nTranslator\Plural\SampledVariant;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
-use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 
@@ -28,7 +27,7 @@ final readonly class TranslationMemory
     public function __construct(
         private ReadTranslateRepositoryInterface $readTranslates,
         private WriteTranslateRepositoryInterface $writeTranslates,
-        private WriteGroupTranslateRepositoryInterface $links,
+        private Links $links,
         private VariantTranslator $variantTranslator,
         private PluralRules $pluralRules = new PluralRules(),
     ) {

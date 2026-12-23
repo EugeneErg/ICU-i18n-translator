@@ -11,6 +11,7 @@ use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Exceptions\FileNotFoundException;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Repositories\TransactionInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 
@@ -29,6 +30,7 @@ final readonly class FileTree
         private ReadPathRepositoryInterface $readPaths,
         private WritePathRepositoryInterface $writePaths,
         private ReadGroupRepositoryInterface $readGroups,
+        private TransactionInterface $transaction,
     ) {
     }
 
@@ -92,16 +94,42 @@ final readonly class FileTree
     }
 
     /**
+     * The file of this name, an empty one when there is none.
+     */
+    public function root(string $name): Path
+    {
+        return $this->readPaths->findRoot($name) ?? $this->writePaths->createMany([new NewPath($name)])[0];
+    }
+
+    /**
      * The file becomes one with these objects and messages, in this order.
      *
-     * @param Closure(StoredNode): list<FileNode> $children given the file as it is stored
+     * @param Closure(StoredNode): list<FileNode> $children given the file as it is stored; it may be called again
      */
     public function save(string $name, Closure $children): StoredNode
     {
-        $root = $this->readPaths->findRoot($name);
-        $stored = $root === null
-            ? new StoredNode($this->writePaths->createMany([new NewPath($name)])[0])
-            : $this->load($root);
+        $root = $this->root($name); // before the transaction: it is what the transaction locks
+
+        return $this->transaction->run([$root->id], fn (): StoredNode => $this->write($root, $children));
+    }
+
+    public function delete(PathId $id): void
+    {
+        $this->transaction->run([$id], function () use ($id): void {
+            $path = $this->readPaths->find($id);
+
+            if ($path !== null) {
+                $this->writePaths->deleteMany(self::ids([$this->load($path)]));
+            }
+        });
+    }
+
+    /**
+     * @param Closure(StoredNode): list<FileNode> $children
+     */
+    private function write(Path $root, Closure $children): StoredNode
+    {
+        $stored = $this->load($root);
         $delete = [];
         $create = [];
         $this->compare($stored, $children($stored), $delete, $create);
@@ -119,15 +147,6 @@ final readonly class FileTree
         }
 
         return $this->load($stored->path);
-    }
-
-    public function delete(PathId $id): void
-    {
-        $path = $this->readPaths->find($id);
-
-        if ($path !== null) {
-            $this->writePaths->deleteMany(self::ids([$this->load($path)]));
-        }
     }
 
     private function load(Path $root): StoredNode

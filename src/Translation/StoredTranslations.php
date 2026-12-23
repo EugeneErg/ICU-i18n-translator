@@ -9,11 +9,10 @@ use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
-use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 
-use function count;
+use function array_values;
 
 /**
  * The translations of some messages in some languages: read from the storage at once, changed in memory, and written
@@ -29,14 +28,14 @@ final class StoredTranslations
     private array $texts = [];
 
     /**
-     * @var array<string, array{group: Group, key: string, locale: string}> what flush() has to write
+     * @var array<string, array{group: Group, key: string, locale: string, yields: bool}> what flush() has to write
      */
     private array $changed = [];
 
     /**
-     * @var array<string, GroupTranslate> links of the storage that changed texts replace
+     * @var array<string, non-empty-list<GroupTranslate>> what the storage had when it was read, by slot
      */
-    private array $replaced = [];
+    private array $read;
 
     /**
      * @param list<Group> $groups
@@ -45,14 +44,10 @@ final class StoredTranslations
     public function __construct(
         private readonly ReadTranslateRepositoryInterface $readTranslates,
         private readonly WriteTranslateRepositoryInterface $writeTranslates,
-        private readonly WriteGroupTranslateRepositoryInterface $links,
+        private readonly Links $links,
         array $groups,
         array $locales,
     ) {
-        if ($groups === []) {
-            return;
-        }
-
         $ids = [];
 
         foreach ($groups as $group) {
@@ -60,10 +55,18 @@ final class StoredTranslations
             $locales[] = $group->locale;
         }
 
-        foreach ($readTranslates->links(array_values($ids), array_values(array_unique($locales))) as $link) {
+        $this->read = $links->read(array_values($ids), array_values(array_unique($locales)));
+
+        foreach ($this->read as $stored) {
+            $link = Links::current($stored);
             $this->texts[$link->groupId->value][$link->translate->locale][$link->key]
                 = new StoredText($link->translate->pattern, $link->sourceId !== null, link: $link);
         }
+    }
+
+    private static function slot(Group $group, string $locale, string $key): string
+    {
+        return $group->id->value . "\0" . $locale . "\0" . $key;
     }
 
     /**
@@ -98,7 +101,7 @@ final class StoredTranslations
     public function source(Group $group, string $key, Types $variant): void
     {
         if (!isset($this->of($group, $group->locale)[$key])) {
-            $this->set($group, $key, $group->locale, new StoredText((string) $variant, false));
+            $this->set($group, $key, $group->locale, new StoredText((string) $variant, false), yields: true);
         }
     }
 
@@ -130,11 +133,15 @@ final class StoredTranslations
     {
         $base = SlotKey::base($slot);
         $this->source($group, $base, $variant);
-        $this->set($group, $slot, $locale, new StoredText((string) $translated, true, $base));
+        $this->set($group, $slot, $locale, new StoredText((string) $translated, true, $base), yields: true);
     }
 
     /**
-     * Writes what changed.
+     * Writes what changed. The texts of a person are stored; those of a machine, and the variants of the message, only
+     * where nothing else has been stored since they were read: that is what the message has from now on.
+     *
+     * The texts are created before the links change: that needs no transaction, and in one MySQL would not show a
+     * text that another process has created meanwhile.
      */
     public function flush(): void
     {
@@ -149,28 +156,31 @@ final class StoredTranslations
         }
 
         $translates = $this->translates($patterns);
+        $changed = array_values($this->changed);
         $links = [];
 
-        foreach ($this->changed as ['group' => $group, 'key' => $key, 'locale' => $locale]) {
+        foreach ($changed as ['group' => $group, 'key' => $key, 'locale' => $locale, 'yields' => $yields]) {
             $text = $this->texts[$group->id->value][$locale][$key];
             $source = $text->sourceKey === null ? null : $this->texts[$group->id->value][$group->locale][$text->sourceKey];
-            $link = new GroupTranslate(
-                $group->id,
-                $key,
-                $translates[$locale]["\0" . $text->pattern],
-                $source === null ? null : ($source->link->translate ?? $translates[$group->locale]["\0" . $source->pattern])->id,
+            $links[] = new NewLink(
+                new GroupTranslate(
+                    $group->id,
+                    $key,
+                    $translates[$locale]["\0" . $text->pattern],
+                    $source === null ? null : ($source->link->translate ?? $translates[$group->locale]["\0" . $source->pattern])->id,
+                ),
+                $this->read[self::slot($group, $locale, $key)] ?? [],
+                $yields,
             );
-            $this->texts[$group->id->value][$locale][$key] = new StoredText($text->pattern, $text->machine, link: $link);
-            $links[] = $link;
         }
 
-        if ($this->replaced !== []) {
-            $this->links->deleteMany(array_values($this->replaced));
+        foreach ($this->links->store($links) as $index => $link) {
+            ['group' => $group, 'key' => $key, 'locale' => $locale] = $changed[$index];
+            $this->read[self::slot($group, $locale, $key)] = [$link];
+            $this->texts[$group->id->value][$locale][$key] = new StoredText($link->translate->pattern, $link->sourceId !== null, link: $link);
         }
 
-        $this->links->createMany($links);
         $this->changed = [];
-        $this->replaced = [];
     }
 
     /**
@@ -182,35 +192,32 @@ final class StoredTranslations
      */
     public function deleteMachine(array $groups, string $locale): int
     {
-        $links = [];
+        $ids = [];
 
         foreach ($groups as $group) {
-            foreach ($group->locale === $locale ? [] : $this->of($group, $locale) as $slot => $text) {
-                if ($text->machine && $text->link !== null) {
-                    $links[$group->id->value . "\0" . $slot] = $text->link;
-                    unset($this->texts[$group->id->value][$locale][$slot]);
+            if ($group->locale === $locale) {
+                continue;
+            }
+
+            $ids[] = $group->id;
+
+            foreach ($this->of($group, $locale) as $slot => $text) {
+                if ($text->machine) {
+                    unset($this->texts[$group->id->value][$locale][$slot], $this->read[self::slot($group, $locale, (string) $slot)]);
                 }
             }
         }
 
-        if ($links !== []) {
-            $this->links->deleteMany(array_values($links));
-        }
-
-        return count($links);
+        return $ids === [] ? 0 : $this->links->removeMachine($ids, $locale);
     }
 
-    private function set(Group $group, string $key, string $locale, StoredText $text): void
+    /**
+     * @param bool $yields see NewLink::$yields
+     */
+    private function set(Group $group, string $key, string $locale, StoredText $text, bool $yields = false): void
     {
-        $id = $group->id->value . "\0" . $locale . "\0" . $key;
-        $link = ($this->texts[$group->id->value][$locale][$key] ?? null)?->link;
-
-        if ($link !== null) {
-            $this->replaced[$id] = $link;
-        }
-
         $this->texts[$group->id->value][$locale][$key] = $text;
-        $this->changed[$id] = ['group' => $group, 'key' => $key, 'locale' => $locale];
+        $this->changed[self::slot($group, $locale, $key)] = ['group' => $group, 'key' => $key, 'locale' => $locale, 'yields' => $yields];
     }
 
     /**

@@ -57,6 +57,7 @@ final readonly class InMemoryTranslator
             formatters: $formatters,
             localeVariator: $localeVariator,
             glossary: $glossary,
+            transaction: new InMemoryTransaction($this->store),
         );
     }
 }
