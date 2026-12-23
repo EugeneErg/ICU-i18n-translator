@@ -46,3 +46,9 @@ parameters:
   reportMagicProperties: true
   reportStaticMethodSignatures: true
   reportWrongPhpDocTypeInVarTag: true
+
+  ignoreErrors:
+    # the code of a trait calls the methods of the very test that uses it, and tests are @internal
+    -
+      identifier: method.internalClass
+      path: src/Testing/StoragePromises.php

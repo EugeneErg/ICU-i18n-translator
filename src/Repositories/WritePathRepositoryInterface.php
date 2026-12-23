@@ -11,6 +11,9 @@ use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 interface WritePathRepositoryInterface
 {
     /**
+     * A key is once under its parent, and a file once in the storage: one that is there already stays as it is, with
+     * its message and note, and is returned.
+     *
      * @param list<NewPath> $paths
      *
      * @return list<Path> in the same order

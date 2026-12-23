@@ -6,7 +6,6 @@ namespace EugeneErg\IcuI18nTranslator\Services;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Translate as TranslateView;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
-use EugeneErg\IcuI18nTranslator\Entities\GroupTranslate;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
@@ -16,9 +15,8 @@ use EugeneErg\IcuI18nTranslator\Exceptions\UnknownTranslateKeyException;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
-use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
-use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Translation\Links;
 use EugeneErg\IcuI18nTranslator\Translation\StoredText;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
@@ -40,9 +38,8 @@ final readonly class CatalogService
 
     public function __construct(
         private ReadGroupRepositoryInterface $readGroups,
-        private ReadTranslateRepositoryInterface $readTranslates,
         private WriteTranslateRepositoryInterface $writeTranslates,
-        private WriteGroupTranslateRepositoryInterface $links,
+        private Links $links,
         private TranslationMemory $memory,
         private IcuMessages $icu,
         private LocaleVariator $localeVariator,
@@ -139,10 +136,7 @@ final readonly class CatalogService
 
     public function deleteTranslateFromGroup(GroupId $groupId, string $key, string $locale): void
     {
-        $this->links->deleteMany(array_values(array_filter(
-            $this->readTranslates->links([$groupId], [$locale]),
-            static fn (GroupTranslate $link): bool => $link->key === $key,
-        )));
+        $this->links->remove($groupId, $locale, $key);
     }
 
     /**
@@ -154,14 +148,8 @@ final readonly class CatalogService
     {
         $approved = 0;
 
-        foreach ($this->machineLinks($groupId, $locale, $key) as $links) {
-            // the same translates, linked without a source: a person's from now on
-            $this->links->deleteMany($links);
-            $this->links->createMany(array_map(
-                static fn (GroupTranslate $link): GroupTranslate => new GroupTranslate($link->groupId, $link->key, $link->translate),
-                $links,
-            ));
-            $approved += count($links);
+        foreach ($this->translated($groupId, $locale) as $groups) {
+            $approved += $this->links->approve($groups, $locale, $key);
         }
 
         return $approved;
@@ -178,9 +166,8 @@ final readonly class CatalogService
     {
         $removed = 0;
 
-        foreach ($this->machineLinks($groupId, $locale, null) as $links) {
-            $this->links->deleteMany($links);
-            $removed += count($links);
+        foreach ($this->translated($groupId, $locale) as $groups) {
+            $removed += $this->links->removeMachine($groups, $locale);
         }
 
         return $removed;
@@ -192,26 +179,22 @@ final readonly class CatalogService
     }
 
     /**
-     * Links to machine translations into $locale, a page of groups at a time.
+     * The messages (one or all) that $locale is a translation of, a page of them at a time.
      *
-     * @return iterable<non-empty-list<GroupTranslate>>
+     * @return iterable<non-empty-list<GroupId>>
      *
      * @throws GroupNotFoundException
      */
-    private function machineLinks(GroupId|null $groupId, string $locale, string|null $key): iterable
+    private function translated(GroupId|null $groupId, string $locale): iterable
     {
         foreach ($groupId === null ? $this->pages() : [[$this->group($groupId)]] as $groups) {
             $ids = array_map(
                 static fn (Group $group): GroupId => $group->id,
                 array_values(array_filter($groups, static fn (Group $group): bool => $group->locale !== $locale)),
             );
-            $links = array_values(array_filter(
-                $ids === [] ? [] : $this->readTranslates->links($ids, [$locale]),
-                static fn (GroupTranslate $link): bool => $link->sourceId !== null && ($key === null || $link->key === $key),
-            ));
 
-            if ($links !== []) {
-                yield $links;
+            if ($ids !== []) {
+                yield $ids;
             }
         }
     }

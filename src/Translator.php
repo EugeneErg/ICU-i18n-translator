@@ -11,9 +11,11 @@ use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
+use EugeneErg\IcuI18nTranslator\Repositories\NoTransaction;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadPathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Repositories\TransactionInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
@@ -24,6 +26,7 @@ use EugeneErg\IcuI18nTranslator\Services\FileTree;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\IcuI18nTranslator\Services\LocaleNormalizer;
 use EugeneErg\IcuI18nTranslator\Services\MessageService;
+use EugeneErg\IcuI18nTranslator\Translation\Links;
 use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
 use EugeneErg\IcuI18nTranslator\Translation\ProviderChain;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
@@ -57,6 +60,8 @@ readonly class Translator
      *                                                                           messages go to MessageTranslatorInterface first
      * @param FormatterInterface[] $formatters file formats by name
      * @param Glossary $glossary names that stay as they are, and terms with a translation of their own
+     * @param TransactionInterface $transaction of the database the repositories write to; without one, a process that
+     *                                          stops while it writes can lose translations
      */
     public function __construct(
         ReadGroupRepositoryInterface $readGroupRepository,
@@ -71,6 +76,7 @@ readonly class Translator
         array $formatters,
         LocaleVariator $localeVariator = new LocaleVariator(),
         Glossary $glossary = new Glossary(),
+        TransactionInterface $transaction = new NoTransaction(),
     ) {
         $this->locales = new LocaleNormalizer();
         $icu = new IcuMessages($parser);
@@ -80,7 +86,8 @@ readonly class Translator
             $icu,
             glossary: $glossary,
         );
-        $memory = new TranslationMemory($readTranslateRepository, $writeTranslateRepository, $writeGroupTranslateRepository, $variantTranslator);
+        $links = new Links($readTranslateRepository, $writeGroupTranslateRepository, $transaction);
+        $memory = new TranslationMemory($readTranslateRepository, $writeTranslateRepository, $links, $variantTranslator);
         $mapper = new TranslatedMessageMapper($parser, $localeVariator);
         $messageChain = new MessageChain(
             array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof MessageTranslatorInterface)),
@@ -102,7 +109,7 @@ readonly class Translator
             $localeVariator,
         );
         $this->files = new FileService(
-            new FileTree($readPathRepository, $writePathRepository, $readGroupRepository),
+            new FileTree($readPathRepository, $writePathRepository, $readGroupRepository, $transaction),
             $readPathRepository,
             $writePathRepository,
             $readGroupRepository,
@@ -118,9 +125,8 @@ readonly class Translator
         );
         $this->catalog = new CatalogService(
             $readGroupRepository,
-            $readTranslateRepository,
             $writeTranslateRepository,
-            $writeGroupTranslateRepository,
+            $links,
             $memory,
             $icu,
             $localeVariator,

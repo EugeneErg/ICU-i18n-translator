@@ -10,6 +10,8 @@ use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
 interface WriteTranslateRepositoryInterface
 {
     /**
+     * A text of a language is stored once: one that is there already stays as it is and is returned.
+     *
      * @param list<string> $patterns each once
      *
      * @return list<Translate> in the same order

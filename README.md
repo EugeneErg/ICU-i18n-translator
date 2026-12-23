@@ -137,7 +137,7 @@ A `group` never stores translated text directly. It stores the ICU selector and 
 
 ## Setup
 
-### 1. Storage: the repositories (7 interfaces)
+### 1. Storage: the repositories (7 interfaces) and the transaction
 
 Take them from [dbal-icu-i18n-translator](https://github.com/EugeneErg/dbal-icu-i18n-translator) (`DbalStorage`:
 `schema()->install()` creates the tables, `translator()` builds the `Translator`), or from the Laravel package. Implementing them over another
@@ -169,6 +169,26 @@ class DoctrineGroupRepository implements
 Everything is read and written in lists: `getFile()` of a file makes the same few calls (five when nothing is
 missing) for ten messages and for ten thousand. A list may be longer than a query of your database allows
 (`IN (…)`, bound parameters): split it inside the repository.
+
+`TransactionInterface` is a transaction of the same database. It locks the messages or the file that change:
+
+```php
+final readonly class MyTransaction implements TransactionInterface
+{
+    public function run(array $locked, Closure $work): mixed
+    {
+        // BEGIN; SELECT id FROM groups WHERE id IN (…) ORDER BY id FOR UPDATE, the same for the paths of $locked;
+        // return $work(); COMMIT — or ROLLBACK when it throws. After a deadlock $work may be run again.
+    }
+}
+```
+
+The translator asks providers outside of it, so it takes milliseconds. Without one (the parameter is optional) a process
+that stops between two writes can lose what it was replacing, and a text of a person saved in the same moment as one of a
+machine can be lost.
+
+The trait `Testing\StoragePromises` checks a storage of yours with PHPUnit: what is stored once, what goes with what is
+deleted, a process that stops in the middle, two that write at once.
 
 ### 2. Providers: TranslatorInterface
 
@@ -386,6 +406,7 @@ $translator = new Translator(
     parser:                        new Parser(),
     translators:                   [new DeepLTranslator($deepLClient)],
     formatters:                    ['json' => new JsonFormatter()],
+    transaction:                   $transaction,
 );
 ```
 
@@ -691,7 +712,7 @@ $translator = new Translator(
 `getTranslates()` tells who made each translation: `machine: true` for providers, `false` for translations
 written with `setTranslate()` or imported with `importTranslations()` (and for the message
 itself), `null` when the slot has no own translation. Providers only fill empty slots, so they never
-overwrite a manual translation.
+overwrite a manual translation: one that a person saves while a provider is still answering stays too.
 
 `getMachineKeys()` lists the keys of a file that wait for a person, for a review:
 
@@ -918,6 +939,7 @@ Translator                          facade, public API
 ├── Services\FileTree               files in the storage: read by levels, written where they changed
 ├── Translation\TranslationMemory   translates what is missing
 ├── Translation\StoredTranslations  the translations of a call: read at once, changed in memory, written at once
+├── Translation\Links               one text of a slot: changed whole, in a transaction
 ├── Translation\VariantTranslator   variants → providers, ICU arguments and tags as checked placeholders
 ├── Markup\MarkedText               XML markup of messages: words and tags, the same tags in a translation
 ├── Translation\ProviderChain       TranslatorInterface[] in order, a failed text goes to the next
@@ -931,10 +953,10 @@ Translator                          facade, public API
 │                                   (+ MarkupFormatterInterface for XML texts)
 ├── TranslatorInterface[]           external API adapters (DeepL, Google, OpenAI, …)
 ├── MessageTranslatorInterface[]    providers of whole ICU messages (language models)
-└── 7 repository interfaces         your storage layer
+└── 7 repository interfaces         your storage layer, with TransactionInterface
 ```
 
-Read and Write repositories are separate interfaces. This lets you point reads at a read replica and writes at a primary, or use a cache layer for reads only.
+Read and Write repositories are separate interfaces. This lets you point reads at a read replica and writes at a primary, or use a cache layer for reads only. Inside a transaction the reads have to come from the primary too (Doctrine and Laravel do that by themselves).
 
 Repository contracts worth knowing:
 
@@ -942,6 +964,7 @@ Repository contracts worth knowing:
 - `ReadTranslateRepositoryInterface::links()` returns the links of groups with their translates; a link with `source_id` is a machine translation.
 - `ReadPathRepositoryInterface::listByParentIds()` keeps the order of creation: it is the order of the file.
 - Texts are compared exactly, case and spaces included: mind the collation of your database.
+- What is there already is not created again and stays as it is: a message, a text, a key of a file.
 - `WriteGroupRepositoryInterface::delete()` is never called by the library: groups are shared translation memory.
 
 The services are `@internal`: use them through `Translator`.
@@ -956,7 +979,8 @@ composer fix        # apply code style (Laravel Pint, rules in pint.json)
 composer coverage   # coverage report (needs pcov or xdebug)
 ```
 
-The tests run the translator end to end on in-memory repositories (`src/Testing`). `tests/StorageCallsTest.php` checks
+The tests run the translator end to end on in-memory repositories (`src/Testing`), which keep the promises of `StoragePromises`
+as every storage does. `tests/StorageCallsTest.php` checks
 that the number of calls does not grow with the file; `tests/PluralSlotsTest.php` checks the output with php-intl (`EquivalenceChecker` of the parser).
 
 ---

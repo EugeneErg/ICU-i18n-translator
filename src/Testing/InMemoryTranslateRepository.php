@@ -61,6 +61,12 @@ final readonly class InMemoryTranslateRepository implements ReadTranslateReposit
     public function createMany(array $patterns, string $locale): array
     {
         return array_map(function (string $pattern) use ($locale): Translate {
+            $stored = $this->findMany([$pattern], $locale);
+
+            if ($stored !== []) {
+                return $stored[0];
+            }
+
             $translate = new Translate(new TranslateId($this->store->nextId()), $pattern, $locale);
 
             return $this->store->translates[$translate->id->value] = $translate;

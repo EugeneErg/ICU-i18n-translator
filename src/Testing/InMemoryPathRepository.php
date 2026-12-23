@@ -13,6 +13,8 @@ use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 use function array_slice;
 use function in_array;
 
+use const PHP_INT_MAX;
+
 final readonly class InMemoryPathRepository implements ReadPathRepositoryInterface, WritePathRepositoryInterface
 {
     public function __construct(private InMemoryStore $store)
@@ -53,6 +55,12 @@ final readonly class InMemoryPathRepository implements ReadPathRepositoryInterfa
     public function createMany(array $paths): array
     {
         return array_map(function (NewPath $new): Path {
+            foreach ($new->parentId === null ? $this->listRoot(0, PHP_INT_MAX) : $this->listByParentIds([$new->parentId]) as $path) {
+                if ($path->value === $new->value) {
+                    return $path;
+                }
+            }
+
             $path = new Path(new PathId($this->store->nextId()), $new->value, $new->parentId, $new->groupId, $new->note);
 
             return $this->store->paths[$path->id->value] = $path;

@@ -44,12 +44,12 @@ final class StorageCallsTest extends TestCase
 
         $this->assertSame($few, $many);
         $this->assertSame([
-            'import' => 9,
+            'import' => 10,
             'import again' => 5,
-            'export' => 10,
+            'export' => 11,
             'export again' => 5,
-            'import of translations' => 8,
-            'import of changed translations' => 9,
+            'import of translations' => 9,
+            'import of changed translations' => 10,
             'machine keys' => 5,
         ], $many);
     }
