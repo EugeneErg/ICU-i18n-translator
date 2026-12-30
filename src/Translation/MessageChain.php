@@ -102,8 +102,12 @@ final readonly class MessageChain
                 return;
             }
 
-            if (!$provider->canTranslate($toLocale, $fromLocale)) {
-                continue;
+            try {
+                if (!$provider->canTranslate($toLocale, $fromLocale)) {
+                    continue;
+                }
+            } catch (Exception) {
+                continue; // it cannot be asked now
             }
 
             $messages = [];

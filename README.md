@@ -283,8 +283,8 @@ final readonly class DeepLTranslator implements TranslatorInterface
 
 - `$request->texts` are all the texts to translate at once, each once; the result names them by the same numbers.
 - A text it could not translate goes to `failures` with the reason, or is left out: the others are kept, and only
-  that one goes to the next provider. Throw only when the whole request failed (the service is down, a wrong key):
-  when every provider throws, so does `getFile()`.
+  that one goes to the next provider. Throw only when the whole request failed (the service is down, a wrong key), from
+  `canTranslate()` as well when it asks the service: the next provider is tried. When every provider throws, so does `getFile()`.
 - `$request->fromLocale` is null when the language is not known (`translateText('Hello', 'de')`): detect it and
   return it in `Translated::$locale`.
 - `SourceText` has what is known of the text: `context`, `note` (what the file explains to translators) and `keys`
@@ -687,6 +687,7 @@ $translates = $translator->getTranslates($group->id, locale: 'fr');
 // Fix a missing translation manually
 $translator->setTranslate($group->id, key: '1', locale: 'fr', pattern: '{count} éléments');
 // {count} of a plural is stored as {count, number} so the number keeps the format of the language
+// an argument the message has not, a mistyped {cuont}, is an IncorrectTransferPatternException
 
 // Remove a translation (e.g., to force re-translation)
 $translator->deleteTranslateFromGroup($group->id, key: '0', locale: 'fr');
@@ -694,7 +695,7 @@ $translator->deleteTranslateFromGroup($group->id, key: '0', locale: 'fr');
 
 ### Multiple translation backends
 
-If you have multiple API keys or want a fallback chain, register several translators. They are tried in order among those whose `canTranslate()` returns `true`, text by text: a text that a provider fails, leaves out or spoils (loses or invents an argument placeholder: the translated `{count}` must come back exactly) goes to the next one, the rest is kept. If every suitable provider fails, `TranslationFailedException` is thrown with the last failure as `getPrevious()`:
+If you have multiple API keys or want a fallback chain, register several translators. They are tried in order among those whose `canTranslate()` returns `true`, text by text: a text that a provider fails, leaves out or spoils (loses or invents an argument placeholder: the translated `{count}` must come back exactly) goes to the next one, the rest is kept. So does everything when a provider throws, in `canTranslate()` too: a wrong key, a service that is down. If every suitable provider fails, `TranslationFailedException` is thrown with the last failure as `getPrevious()`:
 
 ```php
 $translator = new Translator(

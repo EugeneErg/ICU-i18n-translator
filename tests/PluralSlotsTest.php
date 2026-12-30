@@ -6,6 +6,7 @@ namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Exceptions\GroupNotFoundException;
+use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnknownTranslateKeyException;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
@@ -268,6 +269,27 @@ final class PluralSlotsTest extends TestCase
         $this->expectException(UnknownTranslateKeyException::class);
 
         $translator->setTranslate($this->group($store)->id, '1@plural:count=fiew', 'ru', '{count} поста');
+    }
+
+    /**
+     * A mistyped argument would be shown to people as "{nmae}".
+     */
+    #[Test]
+    public function translationWithAnArgumentTheMessageHasNotIsRefused(): void
+    {
+        $factory = new TranslatorFactory([]);
+        $factory->translator->addFile('json', 'm', '{"hi":"{g, select, male {Mr {name}} other {{name}}}"}', 'en');
+        $group = $factory->translator->getGroups(1)[0];
+        $factory->translator->setTranslate($group->id, '1', 'ru', '{name} ({g})');
+
+        try {
+            $factory->translator->setTranslate($group->id, '0', 'ru', 'Г-н {nmae} и {other}');
+            self::fail('Exception expected');
+        } catch (IncorrectTransferPatternException $exception) {
+            $this->assertSame('The message has no arguments {nmae}, {other}.', $exception->getMessage());
+        }
+
+        $this->assertNull($factory->translator->getTranslates($group->id, 'ru')[0]->machine);
     }
 
     #[Test]

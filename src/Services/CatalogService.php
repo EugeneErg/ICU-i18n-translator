@@ -18,6 +18,7 @@ use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Translation\Links;
 use EugeneErg\IcuI18nTranslator\Translation\StoredText;
+use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;
 use EugeneErg\IcuI18nTranslator\Translation\TranslationMemory;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
@@ -127,6 +128,12 @@ final readonly class CatalogService
         }
 
         $types = $this->icu->withPluralNumbers($cases->types[array_key_first($cases->types)], $message);
+        $unknown = TranslatedMessageMapper::unknownArguments($message, $types);
+
+        if ($unknown !== []) {
+            throw IncorrectTransferPatternException::unknownArguments($unknown);
+        }
+
         $stored = $this->memory->open([$group], [$locale]);
         $stored->put($group, $key, (string) $types, $locale);
         $stored->flush();
