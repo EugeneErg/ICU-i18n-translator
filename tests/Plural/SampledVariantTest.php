@@ -95,7 +95,7 @@ final class SampledVariantTest extends TestCase
     public function theNumberUnderAnOffset(): void
     {
         $variant = $this->other('{n, plural, offset:1 =0 {nobody} one {you and # other} other {you and # others}}', 2);
-        $sampled = $this->sampled($variant, '2@plural:n=few', 'ru');
+        $sampled = $this->sampled($variant, '2@plural:n offset:1=few', 'ru');
 
         $this->assertSame('you and 2 others', (string) $sampled->types, '# shows n − 1');
         $this->assertSame('вы и {n, plural, offset:1 other {#}} других', (string) $sampled->restore($this->text('вы и 2 других')));

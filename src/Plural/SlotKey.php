@@ -15,7 +15,8 @@ use function count;
  * A base key is the key of a variant of the original message ("1").
  * A derived key adds plural forms that the target language has and the message
  * does not: "1@plural:count=few" is the `few` form of `count` that would otherwise
- * use variant "1" (`other`). Several parts are possible: "1@plural:count=few@plural:pages=many".
+ * use variant "1" (`other`). Several parts are possible: "1@plural:count=few@plural:pages=many". A plural with an offset
+ * is named with it, "2@plural:guests offset:1=few": it chooses by another number than one without.
  */
 final class SlotKey
 {
@@ -23,7 +24,15 @@ final class SlotKey
 
     public static function part(AbstractPluralSelect $plural, string $category): string
     {
-        return $plural::getName() . ':' . $plural->value . '=' . $category;
+        return $plural::getName() . ':' . $plural->getChoiceName() . '=' . $category;
+    }
+
+    /**
+     * The argument of the plural a part is of: its name in the part has the offset too, "guests offset:1".
+     */
+    public static function argument(string $name): string
+    {
+        return (string) preg_replace('/ offset:-?\\d+\\z/', '', $name);
     }
 
     public static function base(string $key): string
@@ -37,7 +46,7 @@ final class SlotKey
     }
 
     /**
-     * Parsed parts of a derived key: [type, variable, category] each.
+     * Parsed parts of a derived key: [type, choice name, category] each.
      *
      * @return list<array{string, string, string}>
      */

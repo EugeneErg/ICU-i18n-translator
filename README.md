@@ -491,6 +491,7 @@ $translator->getFile('json', 'messages', 'ru');
 - A slot can be written by hand: `setTranslate($group->id, '1@plural:count=few', 'ru', '{count} поста')`.
 - The forms come from CLDR rules of the target language (php-intl). Exact options (`=0`) that cover all numbers of a category make its slot unnecessary.
 - An empty slot is formatted exactly as the variant it falls into; this is checked by tests on several languages.
+- A plural with an offset is named with it, `2@plural:guests offset:1=few`: it chooses by another number than a plural over `guests` without one. Before 5.5 it was named without the offset; a form stored under such a key is made again.
 - A key with several plurals looks like `5@plural:n=few@plural:p=many`; an empty one falls back to the slot without some of its parts, then to the variant.
 - `setTranslate()` accepts only keys of the message and of the language (`UnknownTranslateKeyException` otherwise).
 - No database changes: slot keys are ordinary values of `group_translates.key`.

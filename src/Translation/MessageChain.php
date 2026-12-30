@@ -211,10 +211,13 @@ final readonly class MessageChain
         foreach (array_diff($variant->getAllVariables(), $translated->getAllVariables()) as $argument) {
             $isOneNumber = false;
 
-            foreach (['plural', 'selectordinal'] as $type) {
-                $choice = $path[$type . '|' . $argument] ?? null;
-                $isOneNumber = $isOneNumber
-                    || ($choice !== null && (str_starts_with($choice, '=') || count($this->pluralRules->samples($locale, $type)[$choice] ?? []) === 1));
+            foreach ($path as $dimension => $choice) {
+                [$type, $name] = explode('|', $dimension, 2);
+                $isOneNumber = $isOneNumber || (
+                    ($type === 'plural' || $type === 'selectordinal')
+                    && SlotKey::argument($name) === $argument
+                    && (str_starts_with($choice, '=') || count($this->pluralRules->samples($locale, $type)[$choice] ?? []) === 1)
+                );
             }
 
             if (!$isOneNumber) {
@@ -230,8 +233,8 @@ final readonly class MessageChain
      */
     private function showsNumbers(Types $types, string $form): bool
     {
-        foreach (SlotKey::parts($form) as [, $variable]) {
-            if (!SampledVariant::showsNumber($types, $variable)) {
+        foreach (SlotKey::parts($form) as [, $name]) {
+            if (!SampledVariant::showsNumber($types, $name)) {
                 return false;
             }
         }

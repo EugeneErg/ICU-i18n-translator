@@ -44,7 +44,8 @@ final readonly class IcuMessages
     /**
      * A hand-written variant may reference a plural number as `{n}`, which intl prints
      * unformatted. It is rewritten the way flat variants do it: `{n, number}`, or the
-     * `{n, plural, offset:N other {#}}` stand-in when the plural has an offset.
+     * `{n, plural, offset:N other {#}}` stand-in when the plural has an offset. With a plural of each kind over the
+     * number, `{n}` is the number itself.
      */
     public function withPluralNumbers(Types $variant, Types $message): Types
     {
@@ -52,9 +53,9 @@ final readonly class IcuMessages
 
         foreach ($message->getSelectors() as $selector) {
             if ($selector instanceof AbstractPluralSelect) {
-                $numbers[$selector->value] ??= $selector->offset === 0
+                $numbers[$selector->value] = $selector->offset === 0
                     ? Number::create($selector->value)
-                    : $selector::create($selector->value, ['offset' => $selector->offset, AbstractSelect::OTHER => [new Variable('#')]]);
+                    : $numbers[$selector->value] ?? $selector::create($selector->value, ['offset' => $selector->offset, AbstractSelect::OTHER => [new Variable('#')]]);
             }
         }
 

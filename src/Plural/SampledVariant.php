@@ -60,7 +60,7 @@ final readonly class SampledVariant
         $pieces = [];
         $counts = [];
 
-        foreach ($parts as [$type, $variable, $category]) {
+        foreach ($parts as [$type, $name, $category]) {
             $sample = self::sample($rules->samples($locale, $type === 'selectordinal' ? 'selectordinal' : 'plural')[$category] ?? [], $taken);
 
             if ($sample === null) {
@@ -70,7 +70,7 @@ final readonly class SampledVariant
             $count = 0;
 
             foreach ($types as $index => $piece) {
-                if (self::shows($piece, $variable)) {
+                if (self::shows($piece, $name)) {
                     $pieces[$sample] = $piece;
                     $types[$index] = new Pattern((string) $sample);
                     ++$count;
@@ -89,12 +89,14 @@ final readonly class SampledVariant
     }
 
     /**
-     * Whether the text shows the number of the plural over $variable as a plain number.
+     * Whether the text shows the number of the plural as a plain number.
+     *
+     * @param string $name the choice name of the plural, "guests offset:1" with an offset
      */
-    public static function showsNumber(Types $variant, string $variable): bool
+    public static function showsNumber(Types $variant, string $name): bool
     {
         foreach ($variant->types as $piece) {
-            if (self::shows($piece, $variable)) {
+            if (self::shows($piece, $name)) {
                 return true;
             }
         }
@@ -103,22 +105,22 @@ final readonly class SampledVariant
     }
 
     /**
-     * A piece that shows the number of the plural over $variable: `#` and `{count}` as a plain number, or `#` under
-     * an offset (a plural with `other {#}` alone).
+     * A piece that shows the number of the plural: `#` and `{count}` as a plain number, or `#` under
+     * its offset (a plural with `other {#}` alone).
      */
-    private static function shows(ICUTypeInterface $piece, string $variable): bool
+    private static function shows(ICUTypeInterface $piece, string $name): bool
     {
         if ($piece instanceof Number) {
-            return $piece->value === $variable && (string) $piece->options === '';
+            return $piece->value === $name && (string) $piece->options === '';
         }
 
-        if ($piece instanceof AbstractPluralSelect && $piece->value === $variable) {
+        if ($piece instanceof AbstractPluralSelect && $piece->getChoiceName() === $name) {
             $options = $piece->getOptions();
             $other = $options['other'] ?? null;
 
             // `#` under the plural is its own variable: printed as `{n}` alone, as `#` inside the plural
             return count($options) === 1 && $other !== null && count($other->types) === 1
-                && $other->types[0] instanceof Variable && $other->types[0]->value === $variable;
+                && $other->types[0] instanceof Variable && $other->types[0]->value === $piece->value;
         }
 
         return false;
