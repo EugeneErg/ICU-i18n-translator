@@ -162,9 +162,37 @@ final class PluralSlotsTest extends TestCase
         $group = $this->group($store);
 
         // # = n − 1 = 4 is Russian `few`; variant 2 is `other`
-        $translator->setTranslate($group->id, '2@plural:n=few', 'ru', 'вы и {n} других');
+        $translator->setTranslate($group->id, '2@plural:n offset:1=few', 'ru', 'вы и {n} других');
 
         $this->assertSame('вы и 4 других', $translator->translateMessage($message, ['n' => 5], 'ru', 'en'));
+    }
+
+    /**
+     * "Bob and # others" counts one less than "# likes": each has forms of its own.
+     */
+    #[Test]
+    public function pluralsWithAnOffsetAndWithoutChooseOnTheirOwn(): void
+    {
+        $message = '{n, plural, offset:1 one {Bob and # other} other {Bob and # others}}: {n, plural, one {# like} other {# likes}}';
+        $factory = new TranslatorFactory(['Bob and ' => 'Боб и ', ' others: ' => ' других: ', ' other: ' => ' другой: ', ' likes' => ' лайков', ' like' => ' лайк']);
+        $translator = $factory->translator;
+
+        $this->assertSame('Bob and 1 other: 2 likes', $translator->translateMessage($message, ['n' => 2], 'en', 'en'));
+        $this->assertSame('Bob and 0 others: 1 like', $translator->translateMessage($message, ['n' => 1], 'en', 'en'));
+
+        $group = $this->group($factory->store);
+        $few = array_values(array_filter(
+            array_map('strval', array_keys($translator->getTranslates($group->id, 'ru'))),
+            static fn (string $slot): bool => str_ends_with($slot, '@plural:n=few'),
+        ));
+        $this->assertNotSame([], $few);
+
+        foreach ($few as $slot) {
+            $translator->setTranslate($group->id, $slot, 'ru', 'Боб и другие: {n} лайка');
+        }
+
+        $this->assertSame('Боб и другие: 3 лайка', $translator->translateMessage($message, ['n' => 3], 'ru', 'en'));
+        $this->assertStringEndsWith(': 5 лайков', $translator->translateMessage($message, ['n' => 5], 'ru', 'en'));
     }
 
     #[Test]

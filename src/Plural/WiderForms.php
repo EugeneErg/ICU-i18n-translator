@@ -74,7 +74,7 @@ final readonly class WiderForms
 
                 if (
                     $category !== AbstractSelect::OTHER
-                    && !SampledVariant::showsNumber($cases->types[$key], $plural->value)
+                    && !SampledVariant::showsNumber($cases->types[$key], $plural->getChoiceName())
                     && $this->isWider($plural, $category, $from, $to)
                 ) {
                     $like[$dimension] = AbstractSelect::OTHER;
