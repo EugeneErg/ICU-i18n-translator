@@ -11,6 +11,7 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationResult;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\IcuI18nTranslator\TranslatorInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
+use Exception;
 
 /**
  * Provider whose behaviour is a callback, for failure scenarios.
@@ -24,7 +25,7 @@ final class CallbackTranslator implements TranslatorInterface
      */
     public function __construct(
         private readonly Closure $translate,
-        private readonly bool $supports = true,
+        private readonly bool|Exception $supports = true,
         private readonly string $detectedLocale = 'en',
     ) {
     }
@@ -41,6 +42,6 @@ final class CallbackTranslator implements TranslatorInterface
 
     public function canTranslate(string $toLocale, string|null $fromLocale = null): bool
     {
-        return $this->supports;
+        return $this->supports instanceof Exception ? throw $this->supports : $this->supports;
     }
 }

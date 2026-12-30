@@ -106,11 +106,19 @@ final readonly class ProviderChain
         return new TranslationResult($translated, $failures);
     }
 
+    /**
+     * Whether a provider translates in this direction. One that cannot be asked now, a wrong key or a service that is
+     * down, translates nothing.
+     */
     public function canTranslate(string $toLocale, string|null $fromLocale): bool
     {
         foreach ($this->providers as $provider) {
-            if ($provider->canTranslate($toLocale, $fromLocale)) {
-                return true;
+            try {
+                if ($provider->canTranslate($toLocale, $fromLocale)) {
+                    return true;
+                }
+            } catch (Exception) {
+                continue;
             }
         }
 
@@ -140,13 +148,12 @@ final readonly class ProviderChain
                 break;
             }
 
-            if (!$provider->canTranslate($request->toLocale, $request->fromLocale)) {
-                continue;
-            }
-
-            $attempted = true;
-
             try {
+                // providers ask the service for its languages here: a wrong key fails now, not in translate()
+                if (!$provider->canTranslate($request->toLocale, $request->fromLocale)) {
+                    continue;
+                }
+
                 $result = self::checked(
                     $provider->translate(new TranslationRequest($pending, $request->toLocale, $request->fromLocale)),
                     $pending,
@@ -158,6 +165,7 @@ final readonly class ProviderChain
                 $result = new TranslationResult([], array_map(static fn (): Exception => $exception, $pending));
             }
 
+            $attempted = true;
             $translated += $result->translated;
             $failures = $result->failures;
             $pending = array_diff_key($pending, $result->translated);
