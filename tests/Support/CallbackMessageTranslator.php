@@ -7,6 +7,7 @@ namespace Tests\Support;
 use Closure;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
+use Exception;
 
 /**
  * Provider of whole messages whose answers are a callback; remembers the requests.
@@ -23,7 +24,7 @@ final class CallbackMessageTranslator implements MessageTranslatorInterface
      */
     public function __construct(
         private readonly Closure $translate,
-        private readonly bool $supports = true,
+        private readonly bool|Exception $supports = true,
     ) {
     }
 
@@ -36,6 +37,6 @@ final class CallbackMessageTranslator implements MessageTranslatorInterface
 
     public function canTranslate(string $toLocale, string|null $fromLocale = null): bool
     {
-        return $this->supports;
+        return $this->supports instanceof Exception ? throw $this->supports : $this->supports;
     }
 }

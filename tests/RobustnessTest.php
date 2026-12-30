@@ -21,6 +21,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\Support\CallbackMessageTranslator;
 use Tests\Support\CallbackTranslator;
 use Tests\Support\TranslatorFactory;
 
@@ -52,6 +53,55 @@ final class RobustnessTest extends TestCase
 
         $this->assertSame('Привет', $factory->translator->translateMessage('Hello', [], 'ru', 'en'));
         $this->assertSame(1, $failing->calls);
+    }
+
+    /**
+     * DeepL, Google Cloud, Azure, Amazon and LibreTranslate ask the service for its languages: a wrong key fails there.
+     */
+    #[Test]
+    public function providerThatCannotSayWhatItTranslatesIsSkipped(): void
+    {
+        $refusing = new CallbackTranslator(static fn (array $pattern): array => $pattern, supports: new RuntimeException('HTTP 403: wrong key'));
+        $factory = new TranslatorFactory(self::DICTIONARY, new InMemoryStore(), [$refusing]);
+        $factory->translator->addFile('json', 'app', '{"hello":"Hello","items":" items"}', 'en');
+
+        $this->assertSame('Привет', $factory->translator->translateText('Hello', 'ru', 'en'));
+        $this->assertSame(['hello' => 'Привет', 'items' => ' элементов'], json_decode($factory->translator->getFile('json', 'app', 'ru'), true));
+        $this->assertSame(0, $refusing->calls);
+    }
+
+    #[Test]
+    public function messageProviderThatCannotSayWhatItTranslatesIsSkipped(): void
+    {
+        $refusing = new CallbackMessageTranslator(static fn (): string => 'never', supports: new RuntimeException('HTTP 403: wrong key'));
+        $next = new CallbackMessageTranslator(static fn (): string => 'Здравствуйте');
+        $factory = new TranslatorFactory(self::DICTIONARY, new InMemoryStore(), [$refusing, $next]);
+        $factory->translator->addFile('json', 'app', '{"hello":"Hello"}', 'en');
+
+        $this->assertSame(['hello' => 'Здравствуйте'], json_decode($factory->translator->getFile('json', 'app', 'ru'), true));
+        $this->assertSame([], $refusing->requests);
+    }
+
+    /**
+     * The answer of a provider of whole messages is checked by what the providers of texts can do.
+     */
+    #[Test]
+    public function messageIsTakenWhenNoProviderOfTextsCanBeAsked(): void
+    {
+        $messages = new CallbackMessageTranslator(static fn (): string => 'Здравствуйте');
+        $translator = $this->translatorWith([$messages, new CallbackTranslator(static fn (array $pattern): array => $pattern, supports: new RuntimeException('down'))]);
+
+        $this->assertSame('Здравствуйте', $translator->translateMessage('Hello', [], 'ru', 'en'));
+    }
+
+    #[Test]
+    public function reasonOfTheOnlyProviderThatCannotBeAskedIsTold(): void
+    {
+        $this->expectException(TranslationFailedException::class);
+        $this->expectExceptionMessage('HTTP 403: wrong key');
+
+        $this->translatorWith([new CallbackTranslator(static fn (array $pattern): array => $pattern, supports: new RuntimeException('HTTP 403: wrong key'))])
+            ->translateText('Hello', 'ru', 'en');
     }
 
     #[Test]
@@ -208,7 +258,7 @@ final class RobustnessTest extends TestCase
     }
 
     /**
-     * @param list<CallbackTranslator> $providers
+     * @param list<CallbackMessageTranslator|CallbackTranslator> $providers
      */
     private function translatorWith(array $providers): Translator
     {
