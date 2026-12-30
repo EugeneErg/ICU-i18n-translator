@@ -15,7 +15,6 @@ use EugeneErg\IcuI18nTranslator\Plural\PluralRules;
 use EugeneErg\IcuI18nTranslator\Plural\SampledVariant;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Plural\WiderForms;
-use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use Exception;
 use Psr\Log\LoggerInterface;

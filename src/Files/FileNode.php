@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\IcuI18nTranslator\Services;
+namespace EugeneErg\IcuI18nTranslator\Files;
 
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;

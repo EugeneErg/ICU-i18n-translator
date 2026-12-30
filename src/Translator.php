@@ -10,6 +10,12 @@ use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Entities\Translate;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
+use EugeneErg\IcuI18nTranslator\Files\FileExporter;
+use EugeneErg\IcuI18nTranslator\Files\FileTree;
+use EugeneErg\IcuI18nTranslator\Files\Formatters;
+use EugeneErg\IcuI18nTranslator\Files\SourceImporter;
+use EugeneErg\IcuI18nTranslator\Files\StoredFiles;
+use EugeneErg\IcuI18nTranslator\Files\TranslationImporter;
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Repositories\NoTransaction;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
@@ -21,11 +27,8 @@ use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupTranslateRepositoryInterf
 use EugeneErg\IcuI18nTranslator\Repositories\WritePathRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Services\CatalogService;
-use EugeneErg\IcuI18nTranslator\Services\FileService;
-use EugeneErg\IcuI18nTranslator\Services\FileTree;
-use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
-use EugeneErg\IcuI18nTranslator\Services\LocaleNormalizer;
 use EugeneErg\IcuI18nTranslator\Services\MessageService;
+use EugeneErg\IcuI18nTranslator\Translation\IcuMessages;
 use EugeneErg\IcuI18nTranslator\Translation\Links;
 use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
 use EugeneErg\IcuI18nTranslator\Translation\ProviderChain;
@@ -44,14 +47,22 @@ use Psr\Log\NullLogger;
  * translation providers and file formatters.
  *
  * - {@see MessageService}: translating and formatting messages
- * - {@see FileService}: localization files
+ * - {@see SourceImporter}, {@see TranslationImporter}: localization files coming in
+ * - {@see FileExporter}: localization files going out
+ * - {@see StoredFiles}: the files in the storage
  * - {@see CatalogService}: browsing and editing stored translations
  */
 readonly class Translator
 {
     private MessageService $messages;
 
-    private FileService $files;
+    private SourceImporter $sources;
+
+    private TranslationImporter $translations;
+
+    private FileExporter $exporter;
+
+    private StoredFiles $files;
 
     private CatalogService $catalog;
 
@@ -114,21 +125,12 @@ readonly class Translator
             $icu,
             $localeVariator,
         );
-        $this->files = new FileService(
-            new FileTree($readPathRepository, $writePathRepository, $readGroupRepository, $transaction),
-            $readPathRepository,
-            $writePathRepository,
-            $readGroupRepository,
-            $readTranslateRepository,
-            $writeGroupRepository,
-            $memory,
-            $icu,
-            $localeVariator,
-            $mapper,
-            $messageChain,
-            $formatters,
-            $this->locales,
-        );
+        $trees = new FileTree($readPathRepository, $writePathRepository, $readGroupRepository, $transaction);
+        $formats = new Formatters($formatters);
+        $this->translations = new TranslationImporter($formats, $trees, $readGroupRepository, $readTranslateRepository, $memory, $mapper, $icu, $this->locales);
+        $this->sources = new SourceImporter($formats, $trees, $readGroupRepository, $writeGroupRepository, $this->translations, $icu, $this->locales);
+        $this->exporter = new FileExporter($formats, $trees, $memory, $messageChain, $icu, $localeVariator, $this->locales);
+        $this->files = new StoredFiles($trees, $readPathRepository, $writePathRepository, $memory, $icu);
         $this->catalog = new CatalogService(
             $readGroupRepository,
             $writeTranslateRepository,
@@ -195,7 +197,7 @@ readonly class Translator
         string|null $context = null,
         array $contexts = [],
     ): ImportResult {
-        return $this->files->addFile($format, $name, $content, $this->locales->normalize($locale), $context, $contexts);
+        return $this->sources->addFile($format, $name, $content, $this->locales->normalize($locale), $context, $contexts);
     }
 
     /**
@@ -219,7 +221,7 @@ readonly class Translator
         ImportMode $mode = ImportMode::Manual,
         array $except = [],
     ): ImportResult {
-        return $this->files->importTranslations(
+        return $this->translations->importTranslations(
             $format,
             $name,
             $content,
@@ -241,7 +243,7 @@ readonly class Translator
      */
     public function getFile(string $format, string $name, string ...$locales): string
     {
-        return $this->files->getFile($format, $name, array_values(array_map($this->locales->normalize(...), $locales)));
+        return $this->exporter->getFile($format, $name, array_values(array_map($this->locales->normalize(...), $locales)));
     }
 
     /**
@@ -257,7 +259,7 @@ readonly class Translator
      */
     public function updateFile(string $format, string $name, string $base, string ...$locales): string
     {
-        return $this->files->updateFile($format, $name, $base, array_values(array_map($this->locales->normalize(...), $locales)));
+        return $this->exporter->updateFile($format, $name, $base, array_values(array_map($this->locales->normalize(...), $locales)));
     }
 
     /**
@@ -273,7 +275,7 @@ readonly class Translator
      */
     public function updateFileFromTemplate(string $format, string $name, string $base, string $template, string ...$locales): string
     {
-        return $this->files->updateFileFromTemplate($format, $name, $base, $template, array_values(array_map($this->locales->normalize(...), $locales)));
+        return $this->exporter->updateFileFromTemplate($format, $name, $base, $template, array_values(array_map($this->locales->normalize(...), $locales)));
     }
 
     /**

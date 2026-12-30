@@ -937,11 +937,14 @@ try {
 ```
 Translator                          facade, public API
 ├── Services\MessageService         translateText() / translateMessage()
-├── Services\FileService            addFile() / getFile() / file tree
-├── Services\FileWriter             a file without the translations its format cannot write
+├── Files\SourceImporter            addFile(): the stored file becomes equal to the source
+├── Files\TranslationImporter       importTranslations(): what people wrote elsewhere
+├── Files\FileExporter              getFile() / updateFile(): a file in a language, what is missing translated
+├── Files\StoredFiles               getFiles() / getMachineKeys() / the trees of files
 ├── Services\CatalogService         getGroups() / getTranslates() / setTranslate() / delete…()
 │
-├── Services\FileTree               files in the storage: read by levels, written where they changed
+├── Files\FileWriter                a file without the translations its format cannot write
+├── Files\FileTree                  files in the storage: read by levels, written where they changed
 ├── Translation\TranslationMemory   translates what is missing
 ├── Translation\StoredTranslations  the translations of a call: read at once, changed in memory, written at once
 ├── Translation\Links               one text of a slot: changed whole, in a transaction
@@ -951,8 +954,8 @@ Translator                          facade, public API
 ├── Translation\MessageChain        MessageTranslatorInterface[]: whole messages, checked, before the variants
 ├── Glossary                        names no provider changes, terms with a translation of their own
 ├── Plural\LocaleVariator           plural form slots of the target language (PluralRules, SlotKey)
-├── Services\IcuMessages            parsing/formatting with translator exceptions
-├── Services\LocaleNormalizer       one spelling per locale
+├── Translation\IcuMessages         parsing/formatting with translator exceptions
+├── LocaleNormalizer                one spelling per locale
 │
 ├── FormatterInterface[]            file formats: structure (JSON, YAML, XLIFF…) + MessageSyntaxInterface
 │                                   (+ MarkupFormatterInterface for XML texts)

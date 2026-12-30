@@ -16,6 +16,7 @@ use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteTranslateRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Translation\IcuMessages;
 use EugeneErg\IcuI18nTranslator\Translation\Links;
 use EugeneErg\IcuI18nTranslator\Translation\StoredText;
 use EugeneErg\IcuI18nTranslator\Translation\TranslatedMessageMapper;

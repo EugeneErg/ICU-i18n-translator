@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\IcuI18nTranslator\Services;
+namespace EugeneErg\IcuI18nTranslator\Files;
 
 use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Entities\Path;
@@ -48,5 +48,31 @@ final readonly class StoredNode
                 yield from $child->messages($path);
             }
         }
+    }
+
+    /**
+     * The messages under the node, each once: one may stand under several keys.
+     *
+     * @return list<Group>
+     */
+    public function groups(): array
+    {
+        $groups = [];
+
+        foreach ($this->messages() as $node) {
+            if ($node->group !== null) {
+                $groups[$node->group->id->value] = $node->group;
+            }
+        }
+
+        return array_values($groups);
+    }
+
+    /**
+     * The language the messages were written in: that of the first one.
+     */
+    public function sourceLocale(): string|null
+    {
+        return ($this->groups()[0] ?? null)?->locale;
     }
 }

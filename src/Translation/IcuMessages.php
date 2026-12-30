@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\IcuI18nTranslator\Services;
+namespace EugeneErg\IcuI18nTranslator\Translation;
 
 use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
 use EugeneErg\ICUMessageFormatParser\Assembler\CasesAssemblerInterface;
