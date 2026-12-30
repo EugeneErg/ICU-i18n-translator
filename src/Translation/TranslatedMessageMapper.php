@@ -6,6 +6,7 @@ namespace EugeneErg\IcuI18nTranslator\Translation;
 
 use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Plural\SlotKey;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\AbstractSelect;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Variant;
 use EugeneErg\ICUMessageFormatParser\Parser;
@@ -32,6 +33,18 @@ final readonly class TranslatedMessageMapper
         private Parser $parser,
         private LocaleVariator $localeVariator,
     ) {
+    }
+
+    /**
+     * The arguments of the translation that the message has not: nobody gives them, and "{nmae}" is shown as it is.
+     *
+     * @return list<string>
+     */
+    public static function unknownArguments(Types $original, Types $translation): array
+    {
+        $selectors = array_map(static fn (AbstractSelect $selector): string => $selector->value, array_values($original->getSelectors()));
+
+        return array_values(array_diff($translation->getAllVariables(), $original->getAllVariables(), $selectors));
     }
 
     /**
@@ -76,7 +89,7 @@ final readonly class TranslatedMessageMapper
      */
     public function map(Types $original, Types $translation, string $locale): array|string
     {
-        $unknown = array_diff($translation->getAllVariables(), [...$original->getAllVariables(), ...$this->selectorVariables($original)]);
+        $unknown = self::unknownArguments($original, $translation);
 
         if ($unknown !== []) {
             return 'unknown arguments: ' . implode(', ', $unknown);
@@ -102,16 +115,5 @@ final readonly class TranslatedMessageMapper
         }
 
         return $result;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function selectorVariables(Types $types): array
-    {
-        return array_values(array_map(
-            static fn ($selector): string => $selector->value,
-            $types->getSelectors(),
-        ));
     }
 }

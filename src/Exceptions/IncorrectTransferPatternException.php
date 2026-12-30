@@ -13,4 +13,12 @@ class IncorrectTransferPatternException extends Exception implements TranslatorE
     {
         parent::__construct($message, $code, $previous);
     }
+
+    /**
+     * @param non-empty-list<string> $arguments arguments of a translation that its message has not
+     */
+    public static function unknownArguments(array $arguments): self
+    {
+        return new self('The message has no arguments ' . implode(', ', array_map(static fn (string $name): string => '{' . $name . '}', $arguments)) . '.');
+    }
 }
