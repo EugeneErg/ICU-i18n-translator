@@ -14,7 +14,6 @@ use EugeneErg\IcuI18nTranslator\Glossary;
 use EugeneErg\IcuI18nTranslator\Markup\MarkedText;
 use EugeneErg\IcuI18nTranslator\Markup\Markup;
 use EugeneErg\IcuI18nTranslator\Markup\MarkupCode;
-use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Pattern;

@@ -96,6 +96,24 @@ final class StoredTranslations
     }
 
     /**
+     * Whether a provider made the message in $locale, or a form of it; null for the message itself.
+     */
+    public function isMachine(Group $group, string $locale): bool|null
+    {
+        if ($group->locale === $locale) {
+            return null;
+        }
+
+        foreach ($this->of($group, $locale) as $text) {
+            if ($text->machine) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The variant of the message itself, in its own language: what translations of it are linked to.
      */
     public function source(Group $group, string $key, Types $variant): void

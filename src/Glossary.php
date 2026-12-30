@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EugeneErg\IcuI18nTranslator;
 
 use EugeneErg\IcuI18nTranslator\Exceptions\InvalidLocaleException;
-use EugeneErg\IcuI18nTranslator\Services\LocaleNormalizer;
 use InvalidArgumentException;
 
 use const PREG_SPLIT_DELIM_CAPTURE;

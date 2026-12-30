@@ -14,6 +14,7 @@ use EugeneErg\IcuI18nTranslator\Plural\WiderForms;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadGroupRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\ReadTranslateRepositoryInterface;
 use EugeneErg\IcuI18nTranslator\Repositories\WriteGroupRepositoryInterface;
+use EugeneErg\IcuI18nTranslator\Translation\IcuMessages;
 use EugeneErg\IcuI18nTranslator\Translation\MessageChain;
 use EugeneErg\IcuI18nTranslator\Translation\MissingVariant;
 use EugeneErg\IcuI18nTranslator\Translation\SourceVariant;
