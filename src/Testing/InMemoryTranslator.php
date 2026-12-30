@@ -11,6 +11,8 @@ use EugeneErg\IcuI18nTranslator\Plural\LocaleVariator;
 use EugeneErg\IcuI18nTranslator\Translator;
 use EugeneErg\IcuI18nTranslator\TranslatorInterface;
 use EugeneErg\ICUMessageFormatParser\Parser;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * A complete Translator in memory, for tests of formats and providers: the same import,
@@ -38,6 +40,7 @@ final readonly class InMemoryTranslator
         public InMemoryStore $store = new InMemoryStore(),
         LocaleVariator $localeVariator = new LocaleVariator(),
         Glossary $glossary = new Glossary(),
+        LoggerInterface $logger = new NullLogger(),
     ) {
         $this->machine = new DictionaryTranslator($dictionary);
         $groups = new InMemoryGroupRepository($this->store);
@@ -58,6 +61,7 @@ final readonly class InMemoryTranslator
             localeVariator: $localeVariator,
             glossary: $glossary,
             transaction: new InMemoryTransaction($this->store),
+            logger: $logger,
         );
     }
 }

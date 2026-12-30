@@ -9,20 +9,26 @@ use EugeneErg\IcuI18nTranslator\Exceptions\IncorrectTransferPatternException;
 use EugeneErg\IcuI18nTranslator\Exceptions\InvalidPaginationException;
 use EugeneErg\IcuI18nTranslator\Exceptions\LostPlaceholderException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslationFailedException;
+use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
 use EugeneErg\IcuI18nTranslator\Exceptions\UnexpectedTranslateDirectionException;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupRepository;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupTranslateRepository;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryPathRepository;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryStore;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslateRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use EugeneErg\IcuI18nTranslator\Translator;
+use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\ICUMessageFormatParser\Parser;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
 use RuntimeException;
+use Stringable;
 use Tests\Support\CallbackMessageTranslator;
 use Tests\Support\CallbackTranslator;
+use Tests\Support\IcuJsonFormatter;
 use Tests\Support\TranslatorFactory;
 
 /**
@@ -92,6 +98,77 @@ final class RobustnessTest extends TestCase
         $translator = $this->translatorWith([$messages, new CallbackTranslator(static fn (array $pattern): array => $pattern, supports: new RuntimeException('down'))]);
 
         $this->assertSame('Здравствуйте', $translator->translateMessage('Hello', [], 'ru', 'en'));
+    }
+
+    /**
+     * The next provider hides it: nobody would learn of an expired key.
+     */
+    #[Test]
+    public function failedProviderIsLogged(): void
+    {
+        $logger = new class() extends AbstractLogger {
+            /**
+             * @var list<string>
+             */
+            public array $records = [];
+
+            /**
+             * @param array<mixed> $context
+             */
+            public function log(mixed $level, string|Stringable $message, array $context = []): void
+            {
+                TestCase::assertInstanceOf(RuntimeException::class, $context['exception'] ?? null);
+                $values = array_filter($context, is_string(...));
+                $this->records[] = (\is_string($level) ? $level : '') . ': ' . strtr((string) $message, array_combine(array_map(static fn (int|string $key): string => '{' . $key . '}', array_keys($values)), $values));
+            }
+        };
+        $fails = static fn (): never => throw new RuntimeException('no answer');
+        $key = new RuntimeException('wrong key');
+        $memory = new InMemoryTranslator([], ['Hello' => 'Привет'], [
+            new CallbackMessageTranslator(static fn (): string => '', supports: $key),
+            new CallbackMessageTranslator($fails),
+            new CallbackTranslator(static fn (array $pattern): array => $pattern, supports: $key),
+            new CallbackTranslator($fails),
+        ], logger: $logger);
+
+        $this->assertSame('Привет', $memory->translator->translateMessage('Hello', [], 'ru', 'en'));
+        $this->assertSame([
+            'warning: Translation provider ' . CallbackMessageTranslator::class . ' failed (en to ru): wrong key',
+            'warning: Translation provider ' . CallbackMessageTranslator::class . ' failed (en to ru): no answer',
+            'warning: Translation provider ' . CallbackTranslator::class . ' failed (en to ru): wrong key',
+            'warning: Translation provider ' . CallbackTranslator::class . ' failed (en to ru): no answer',
+        ], $logger->records);
+    }
+
+    #[Test]
+    public function errorsNameWhatIsMissing(): void
+    {
+        $memory = new InMemoryTranslator(['json' => new IcuJsonFormatter(), 'po' => new IcuJsonFormatter()]);
+        $messages = [];
+
+        foreach ([
+            static fn (): string => $memory->translator->getFile('jsn', 'app', 'ru'),
+            static fn (): string => (new InMemoryTranslator())->translator->getFile('jsn', 'app', 'ru'),
+            static fn (): string => $memory->translator->getFile('json', 'app', 'ru'),
+            static fn (): array => $memory->translator->getTranslates(new GroupId('7'), 'ru'),
+            fn (): string => $this->translatorWith([])->translateMessage('Hello', [], 'ru', 'en'),
+            fn (): string => $this->translatorWith([])->translateText('Hello', 'ru'),
+        ] as $call) {
+            try {
+                $call();
+            } catch (TranslatorExceptionInterface $exception) {
+                $messages[] = $exception->getMessage();
+            }
+        }
+
+        $this->assertSame([
+            'No format "jsn": the translator has json, po.',
+            'No format "jsn": the translator has none.',
+            'No file "app" is stored: give its messages with addFile() first.',
+            'No group with the id "7".',
+            'No provider translates from "en" into "ru".',
+            'No provider translates into "ru".',
+        ], $messages);
     }
 
     #[Test]

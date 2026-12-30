@@ -36,6 +36,8 @@ use EugeneErg\IcuI18nTranslator\ValueObjects\GroupId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\PathId;
 use EugeneErg\IcuI18nTranslator\ValueObjects\TranslateId;
 use EugeneErg\ICUMessageFormatParser\Parser;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * Entry point of the library: wires the services together over your repositories,
@@ -62,6 +64,8 @@ readonly class Translator
      * @param Glossary $glossary names that stay as they are, and terms with a translation of their own
      * @param TransactionInterface $transaction of the database the repositories write to; without one, a process that
      *                                          stops while it writes can lose translations
+     * @param LoggerInterface $logger gets a warning when a provider fails (a wrong key, a service that is down), though the
+     *                                next one translates
      */
     public function __construct(
         ReadGroupRepositoryInterface $readGroupRepository,
@@ -77,10 +81,11 @@ readonly class Translator
         LocaleVariator $localeVariator = new LocaleVariator(),
         Glossary $glossary = new Glossary(),
         TransactionInterface $transaction = new NoTransaction(),
+        LoggerInterface $logger = new NullLogger(),
     ) {
         $this->locales = new LocaleNormalizer();
         $icu = new IcuMessages($parser);
-        $texts = new ProviderChain(array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof TranslatorInterface)));
+        $texts = new ProviderChain(array_values(array_filter($translators, static fn (object $provider): bool => $provider instanceof TranslatorInterface)), $logger);
         $variantTranslator = new VariantTranslator(
             $texts,
             $icu,
@@ -96,6 +101,7 @@ readonly class Translator
             glossary: $glossary,
             texts: $texts,
             localeVariator: $localeVariator,
+            logger: $logger,
         );
 
         $this->messages = new MessageService(

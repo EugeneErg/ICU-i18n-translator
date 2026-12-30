@@ -124,7 +124,7 @@ final readonly class CatalogService
         $cases = $this->icu->cases($this->icu->parse($pattern));
 
         if (count($cases->types) !== 1) {
-            throw new IncorrectTransferPatternException();
+            throw new IncorrectTransferPatternException('A translation of a slot is one text, without a plural or select: ' . $pattern);
         }
 
         $types = $this->icu->withPluralNumbers($cases->types[array_key_first($cases->types)], $message);
@@ -226,7 +226,7 @@ final readonly class CatalogService
      */
     private function group(GroupId $groupId): Group
     {
-        return $this->readGroups->findMany([$groupId])[0] ?? throw new GroupNotFoundException();
+        return $this->readGroups->findMany([$groupId])[0] ?? throw GroupNotFoundException::withId($groupId);
     }
 
     /**

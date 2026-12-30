@@ -13,4 +13,9 @@ class UnexpectedTranslateDirectionException extends Exception implements Transla
     {
         parent::__construct($message, $code, $previous);
     }
+
+    public static function noProvider(string|null $from, string $to): self
+    {
+        return new self('No provider translates ' . ($from === null ? '' : 'from "' . $from . '" ') . 'into "' . $to . '".');
+    }
 }

@@ -13,4 +13,9 @@ class FileNotFoundException extends Exception implements TranslatorExceptionInte
     {
         parent::__construct($message, $code, $previous);
     }
+
+    public static function named(string $name): self
+    {
+        return new self('No file "' . $name . '" is stored: give its messages with addFile() first.');
+    }
 }

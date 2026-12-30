@@ -18,6 +18,8 @@ use EugeneErg\IcuI18nTranslator\Plural\WiderForms;
 use EugeneErg\IcuI18nTranslator\Services\IcuMessages;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use Exception;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 use function count;
 use function is_string;
@@ -47,6 +49,7 @@ final readonly class MessageChain
         private LocaleVariator $localeVariator = new LocaleVariator(),
         private PluralRules $pluralRules = new PluralRules(),
         private ProviderChain $texts = new ProviderChain([]),
+        private LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
@@ -106,7 +109,9 @@ final readonly class MessageChain
                 if (!$provider->canTranslate($toLocale, $fromLocale)) {
                     continue;
                 }
-            } catch (Exception) {
+            } catch (Exception $exception) {
+                $this->report($provider, $fromLocale, $toLocale, $exception);
+
                 continue; // it cannot be asked now
             }
 
@@ -126,7 +131,9 @@ final readonly class MessageChain
 
             try {
                 $answers = $provider->translateMessages($messages, $fromLocale, $toLocale);
-            } catch (Exception) {
+            } catch (Exception $exception) {
+                $this->report($provider, $fromLocale, $toLocale, $exception);
+
                 continue; // the next provider, then the variant path
             }
 
@@ -138,6 +145,20 @@ final readonly class MessageChain
 
             $stored->flush();
         }
+    }
+
+    /**
+     * The next provider hides the failure: an expired key would stay unknown.
+     */
+    private function report(MessageTranslatorInterface $provider, string $from, string $to, Exception $exception): void
+    {
+        $this->logger->warning('Translation provider {provider} failed ({from} to {to}): {message}', [
+            'provider' => $provider::class,
+            'from' => $from,
+            'to' => $to,
+            'message' => $exception->getMessage(),
+            'exception' => $exception,
+        ]);
     }
 
     /**

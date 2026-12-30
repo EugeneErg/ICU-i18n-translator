@@ -15,6 +15,8 @@ use EugeneErg\IcuI18nTranslator\Exceptions\UnexpectedTranslateDirectionException
 use EugeneErg\IcuI18nTranslator\TranslatorInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
 use Exception;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 use function count;
 
@@ -28,8 +30,9 @@ final readonly class ProviderChain
 {
     /**
      * @param TranslatorInterface[] $providers
+     * @param LoggerInterface $logger told of a provider that fails a whole request: the next one hides it
      */
-    public function __construct(private array $providers)
+    public function __construct(private array $providers, private LoggerInterface $logger = new NullLogger())
     {
     }
 
@@ -162,6 +165,13 @@ final readonly class ProviderChain
                 );
                 $answered = true;
             } catch (Exception $exception) {
+                $this->logger->warning('Translation provider {provider} failed ({from} to {to}): {message}', [
+                    'provider' => $provider::class,
+                    'from' => $request->fromLocale ?? 'any language',
+                    'to' => $request->toLocale,
+                    'message' => $exception->getMessage(),
+                    'exception' => $exception,
+                ]);
                 $result = new TranslationResult([], array_map(static fn (): Exception => $exception, $pending));
             }
 
@@ -172,7 +182,7 @@ final readonly class ProviderChain
         }
 
         if (!$attempted) {
-            throw new UnexpectedTranslateDirectionException();
+            throw UnexpectedTranslateDirectionException::noProvider($request->fromLocale, $request->toLocale);
         }
 
         if (!$answered && count($pending) > 1) {

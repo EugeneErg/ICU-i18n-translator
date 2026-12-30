@@ -707,6 +707,9 @@ $translator = new Translator(
 );
 ```
 
+The next provider hides the failure of the one before it. Give the translator a PSR-3 logger to learn of an expired key or
+a service that is down: `new Translator(…, logger: $logger)` gets a warning with the provider and the reason.
+
 ---
 
 ### Machine and manual translations

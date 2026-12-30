@@ -16,7 +16,8 @@
   "require": {
     "php": "^8.2",
     "ext-intl": "*",
-    "eugene-erg/icu-message-format-parser": "^3.1"
+    "eugene-erg/icu-message-format-parser": "^3.1",
+    "psr/log": "^2.0 || ^3.0"
   },
   "minimum-stability": "stable",
   "require-dev": {

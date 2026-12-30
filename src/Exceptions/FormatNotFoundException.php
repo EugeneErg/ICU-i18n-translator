@@ -13,4 +13,12 @@ class FormatNotFoundException extends Exception implements TranslatorExceptionIn
     {
         parent::__construct($message, $code, $previous);
     }
+
+    /**
+     * @param list<string> $known
+     */
+    public static function named(string $format, array $known): self
+    {
+        return new self('No format "' . $format . '": the translator has ' . ($known === [] ? 'none' : implode(', ', $known)) . '.');
+    }
 }
