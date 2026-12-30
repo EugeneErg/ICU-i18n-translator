@@ -511,7 +511,7 @@ final readonly class FileService
      */
     private function formatter(string $format): FormatterInterface
     {
-        return $this->formatters[$format] ?? throw new FormatNotFoundException();
+        return $this->formatters[$format] ?? throw FormatNotFoundException::named($format, array_map('strval', array_keys($this->formatters)));
     }
 
     /**

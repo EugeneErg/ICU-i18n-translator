@@ -90,7 +90,7 @@ final readonly class FileTree
      */
     public function file(string $name): StoredNode
     {
-        return $this->load($this->readPaths->findRoot($name) ?? throw new FileNotFoundException());
+        return $this->load($this->readPaths->findRoot($name) ?? throw FileNotFoundException::named($name));
     }
 
     /**
