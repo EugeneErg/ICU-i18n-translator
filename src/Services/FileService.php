@@ -57,6 +57,8 @@ use function count;
 use function in_array;
 use function is_string;
 
+use const ARRAY_FILTER_USE_KEY;
+
 /**
  * Localization files: a tree of paths whose leaves point to message groups.
  *
@@ -69,6 +71,11 @@ use function is_string;
  */
 final readonly class FileService
 {
+    /**
+     * Between the parts of a path that is an array key here: with a dot, "a.b" and "b" under "a" would be one message.
+     */
+    private const SEPARATOR = "\0";
+
     /**
      * @param FormatterInterface[] $formatters
      */
@@ -91,6 +98,14 @@ final readonly class FileService
         private WiderForms $widerForms = new WiderForms(),
         private Words $words = new Words(),
     ) {
+    }
+
+    /**
+     * A key as people write it: "menu.open".
+     */
+    private static function key(int|string $path): string
+    {
+        return str_replace(self::SEPARATOR, '.', (string) $path);
     }
 
     private static function markup(FormatterInterface $formatter): Markup|null
@@ -148,7 +163,7 @@ final readonly class FileService
     /**
      * What to store of the source language. A message without a group was skipped: what is stored under its key stays.
      *
-     * @param array<array-key, Group> $groups by key
+     * @param array<array-key, Group> $groups by path
      *
      * @return list<FileNode>
      */
@@ -161,7 +176,7 @@ final readonly class FileService
             $current = $stored->children[$value] ?? null;
 
             if ($child instanceof FilePathContainer) {
-                $result[] = new FileNode($value, self::nodes($child, $prefix . $value . '.', $current, $groups));
+                $result[] = new FileNode($value, self::nodes($child, $prefix . $value . self::SEPARATOR, $current, $groups));
             } elseif (isset($groups[$prefix . $value])) {
                 $result[] = new FileNode($value, groupId: $groups[$prefix . $value]->id, note: $child->note);
             } elseif ($current !== null) {
@@ -175,25 +190,25 @@ final readonly class FileService
     /**
      * The translations with the messages stored under the same keys.
      *
-     * @param array<array-key, array{node: StoredNode, message: Message}> $found
+     * @param array<array-key, array{node: StoredNode, message: Message}> $found by path
      * @param array<string, string> $skipped
      */
     private static function pair(FilePathContainer $translations, StoredNode $stored, string $prefix, array &$found, array &$skipped): void
     {
         foreach ($translations->children as $value => $child) {
-            $key = $prefix . $value;
+            $path = $prefix . $value;
             $node = $stored->children[$value] ?? null;
 
             if ($child instanceof FilePathContainer) {
                 if ($node === null || $node->isMessage()) {
-                    $skipped[$key] = 'the file has no such object';
+                    $skipped[self::key($path)] = 'the file has no such object';
                 } else {
-                    self::pair($child, $node, $key . '.', $found, $skipped);
+                    self::pair($child, $node, $path . self::SEPARATOR, $found, $skipped);
                 }
             } elseif ($node === null || !$node->isMessage()) {
-                $skipped[$key] = 'the file has no such message';
+                $skipped[self::key($path)] = 'the file has no such message';
             } else {
-                $found[$key] = ['node' => $node, 'message' => $child];
+                $found[$path] = ['node' => $node, 'message' => $child];
             }
         }
     }
@@ -257,7 +272,7 @@ final readonly class FileService
         $this->readMessages($source, '', $context, $contexts, $markup, $messages, $skipped);
         $groups = $this->groups($messages, $sourceLocale);
         $tree = $this->trees->save($name, static fn (StoredNode $stored): array => self::nodes($source, '', $stored, $groups));
-        $result = new ImportResult(array_map('strval', array_keys($messages)), $skipped, $contexts->unused());
+        $result = new ImportResult(array_map(self::key(...), array_keys($messages)), $skipped, $contexts->unused());
 
         foreach ($file->translations() as $target => $translations) {
             $result = $result->merge($this->import($tree, $translations, $this->locales->normalize($target), $markup, ImportMode::Manual));
@@ -500,7 +515,7 @@ final readonly class FileService
     }
 
     /**
-     * The messages of the source language by key; a key with a text that is not well formed goes to $skipped.
+     * The messages of the source language by path; a key with a text that is not well formed goes to $skipped.
      *
      * @param array<array-key, array{types: Types, context: string|null}> $messages
      * @param array<string, string> $skipped
@@ -517,10 +532,11 @@ final readonly class FileService
         array &$skipped,
     ): void {
         foreach ($tree->children as $value => $child) {
-            $key = $prefix . $value;
+            $path = $prefix . $value;
+            $key = self::key($path);
 
             if ($child instanceof FilePathContainer) {
-                $this->readMessages($child, $key . '.', $context, $contexts, $markup, $messages, $skipped);
+                $this->readMessages($child, $path . self::SEPARATOR, $context, $contexts, $markup, $messages, $skipped);
 
                 continue;
             }
@@ -528,7 +544,7 @@ final readonly class FileService
             $reason = $markup === null ? null : $this->malformed($child->types, $markup);
 
             if ($reason === null) {
-                $messages[$key] = ['types' => $child->types, 'context' => self::context($context, $contexts->of($key), $child->context)];
+                $messages[$path] = ['types' => $child->types, 'context' => self::context($context, $contexts->of($key), $child->context)];
             } else {
                 $skipped[$key] = $reason;
             }
@@ -536,7 +552,7 @@ final readonly class FileService
     }
 
     /**
-     * The stored messages by key of the file, the new ones created.
+     * The stored messages by path in the file, the new ones created.
      *
      * @param array<array-key, array{types: Types, context: string|null}> $messages
      *
@@ -589,31 +605,35 @@ final readonly class FileService
         $skipped = [];
         $found = [];
         self::pair($translations, $tree, '', $found, $skipped);
-        $found = array_diff_key($found, array_flip($except));
+        $except = array_flip($except);
+        $found = array_filter($found, static fn (int|string $path): bool => !isset($except[self::key($path)]), ARRAY_FILTER_USE_KEY);
         $stored = $this->memory->open(self::messages($tree), [$locale]);
         $slots = [];
+        $left = [];
 
-        foreach ($found as $key => ['node' => $node, 'message' => $message]) {
+        foreach ($found as $path => ['node' => $node, 'message' => $message]) {
             $result = $this->slots($node->group ?? throw new GroupNotFoundException(), $message->types, $locale, $markup);
 
             if (is_string($result)) {
-                $skipped[(string) $key] = $result;
+                $skipped[self::key($path)] = $result;
+                $left[$path] = true;
             } else {
-                $slots[$key] = $result;
+                $slots[$path] = $result;
             }
         }
 
         $elsewhere = $mode === ImportMode::Changes ? $this->elsewhere($found, $slots, $stored, $locale) : [];
 
-        foreach ($slots as $key => $texts) {
-            ['node' => $node, 'message' => $message] = $found[$key];
+        foreach ($slots as $path => $texts) {
+            ['node' => $node, 'message' => $message] = $found[$path];
             $group = $node->group ?? throw new GroupNotFoundException();
 
             foreach ($texts as $slot => ['types' => $types, 'variant' => $variant]) {
                 $slot = (string) $slot; // numeric slot keys come back as int array keys
 
                 if ($message->machine === null && isset($elsewhere[$group->originalPattern . "\0" . $slot . "\0" . $types]) && !isset($stored->of($group, $locale)[$slot])) {
-                    $skipped[(string) $key] = 'a machine made it for another context, it will be translated for this one';
+                    $skipped[self::key($path)] = 'a machine made it for another context, it will be translated for this one';
+                    $left[$path] = true;
 
                     continue;
                 }
@@ -629,7 +649,7 @@ final readonly class FileService
 
         $stored->flush();
 
-        return new ImportResult(array_map('strval', array_keys(array_diff_key($found, $skipped))), $skipped);
+        return new ImportResult(array_map(self::key(...), array_keys(array_diff_key($found, $left))), $skipped);
     }
 
     /**
@@ -676,8 +696,8 @@ final readonly class FileService
      * not stored under it yet, and would pass for a person's and stay for good, though it is the translation the
      * context was given to correct.
      *
-     * @param array<array-key, array{node: StoredNode, message: Message}> $found
-     * @param array<array-key, array<array-key, array{types: Types, variant: Types}>> $slots
+     * @param array<array-key, array{node: StoredNode, message: Message}> $found by path
+     * @param array<array-key, array<array-key, array{types: Types, variant: Types}>> $slots by path
      *
      * @return array<string, true> by message, slot and text
      */
@@ -685,8 +705,8 @@ final readonly class FileService
     {
         $new = [];
 
-        foreach ($slots as $key => $texts) {
-            $group = $found[$key]['node']->group;
+        foreach ($slots as $path => $texts) {
+            $group = $found[$path]['node']->group;
 
             foreach ($group === null ? [] : array_diff_key($texts, $stored->of($group, $locale)) as ['types' => $types]) {
                 $new[] = (string) $types;

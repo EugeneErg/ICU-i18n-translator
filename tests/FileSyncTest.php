@@ -35,6 +35,26 @@ final class FileSyncTest extends TestCase
         $this->assertSame($this->json(['greet' => 'Пока']), $translator->getFile('json', 'm', 'ru'));
     }
 
+    /**
+     * "a.b" and "b" under "a" are written the same way with dots, and are two messages.
+     */
+    #[Test]
+    public function keyWithADotIsNotANestedOne(): void
+    {
+        $translator = (new TranslatorFactory(self::DICTIONARY))->translator;
+        $source = $this->json(['a.b' => 'Hello', 'a' => ['b' => 'Bye']]);
+
+        $this->assertSame(['a.b', 'a.b'], $translator->addFile('json', 'm', $source, 'en')->imported);
+        $this->assertSame($source, $translator->getFile('json', 'm', 'en'));
+        $this->assertSame($this->json(['a.b' => 'Привет', 'a' => ['b' => 'Пока']]), $translator->getFile('json', 'm', 'ru'));
+
+        $result = $translator->importTranslations('json', 'm', $this->json(['a.b' => 'Здравствуйте', 'a' => ['b' => 'До {day}']]), 'ru');
+
+        $this->assertSame(['a.b'], $result->imported);
+        $this->assertSame(['a.b' => 'unknown arguments: day'], $result->skipped);
+        $this->assertSame($this->json(['a.b' => 'Здравствуйте', 'a' => ['b' => 'Пока']]), $translator->getFile('json', 'm', 'ru'));
+    }
+
     #[Test]
     public function removedKeysDisappear(): void
     {
