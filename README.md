@@ -686,6 +686,7 @@ $translates = $translator->getTranslates($group->id, locale: 'fr');
 // Fix a missing translation manually
 $translator->setTranslate($group->id, key: '1', locale: 'fr', pattern: '{count} éléments');
 // {count} of a plural is stored as {count, number} so the number keeps the format of the language
+// an argument the message has not, a mistyped {cuont}, is an IncorrectTransferPatternException
 
 // Remove a translation (e.g., to force re-translation)
 $translator->deleteTranslateFromGroup($group->id, key: '0', locale: 'fr');

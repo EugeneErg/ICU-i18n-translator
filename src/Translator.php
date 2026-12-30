@@ -291,7 +291,9 @@ readonly class Translator
     }
 
     /**
-     * @throws TranslatorExceptionInterface
+     * A person's translation of a slot of the message ("0", "1@plural:count=few", as getTranslates() names them).
+     *
+     * @throws TranslatorExceptionInterface the pattern is not one variant of a message, or has an argument the message has not
      */
     public function setTranslate(GroupId $groupId, string $key, string $locale, string $pattern): Translate
     {
